@@ -483,7 +483,8 @@ public class GradualDicomImporter extends ImporterHandlerA {
             // A ServerException is the server's own failure, such as a failed write or a script or processor error.
             throw e;
         } catch (Throwable t) {
-            throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST, "unable to read DICOM object " + name, t);
+            String msg = String.join(": ","unable to read DICOM object " + name, t.getMessage());
+            throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST, msg, t);
         } finally {
             // Only safe here: the dataset holds references into the staged pixels and write() reads
             // them. The received object's own spool files went with it when it closed, above.

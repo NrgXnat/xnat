@@ -14,6 +14,7 @@ import org.dcm4che3.io.DicomInputStream;
 import org.dcm4che3.io.DicomOutputStream;
 import org.nrg.dicom.dicomedit.pixels.ImageWriters;
 import org.nrg.dicom.mizer.exceptions.MizerException;
+import org.nrg.dicom.mizer.objects.Dcm4cheConvert;
 import org.nrg.dicom.mizer.objects.DicomObjectI;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -224,7 +225,7 @@ final class EncapsulatedPixelRedactor {
             final Attributes fmi     = in.readFileMetaInformation();
             final Attributes dataset = in.readDataset();
             if (fmi != null) {
-                dataset.addAll(fmi);
+                Dcm4cheConvert.addFileMetaInformation(dataset, fmi);
             }
             return dataset;
         }

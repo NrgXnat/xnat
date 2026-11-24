@@ -18,6 +18,7 @@ import org.dcm4che3.net.TransferCapability;
 import org.dcm4che3.util.TagUtils;
 import org.nrg.dcm.DicomAttributeIndex;
 import org.nrg.dcm.RequiredAttributeUnsetException;
+import org.nrg.dicom.mizer.objects.Dcm4cheConvert;
 import org.nrg.dicom.mizer.objects.DicomObjectI;
 import org.nrg.dicomtools.exceptions.AttributeVRMismatchException;
 import org.nrg.framework.exceptions.NrgRuntimeException;
@@ -287,7 +288,7 @@ public class DicomUtils {
             final Attributes fmi = din.readFileMetaInformation();
             final Attributes dataset = din.readDataset(maxTag + 1);
             if (fmi != null) {
-                dataset.addAll(fmi);
+                Dcm4cheConvert.addFileMetaInformation(dataset, fmi);
             }
             return dataset;
         }
@@ -312,7 +313,7 @@ public class DicomUtils {
             final Attributes fmi = din.readFileMetaInformation();
             final Attributes dataset = din.readDataset();
             if (fmi != null) {
-                dataset.addAll(fmi);
+                Dcm4cheConvert.addFileMetaInformation(dataset, fmi);
             }
             return dataset;
         }

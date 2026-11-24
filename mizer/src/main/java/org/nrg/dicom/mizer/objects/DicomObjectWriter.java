@@ -58,7 +58,7 @@ public final class DicomObjectWriter {
                 copied = ByteStreams.copy(rawRemainder, buffered);
             }
         }
-        datasetWithFmi.addAll(split.fmi);
+        Dcm4cheConvert.addFileMetaInformation(datasetWithFmi, split.fmi);
         return copied;
     }
 }

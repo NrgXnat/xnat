@@ -217,7 +217,7 @@ public class DicomObjectFactory {
                     final Attributes fmi = dis.readFileMetaInformation();
                     dataset = dis.readDataset();
                     if (fmi != null) {
-                        dataset.addAll(fmi);
+                        Dcm4cheConvert.addFileMetaInformation(dataset, fmi);
                     }
                     // Flushed and closed here, before anything follows a reference into the spool.
                     creator.close();
@@ -303,7 +303,7 @@ public class DicomObjectFactory {
                 Attributes fmi = dis.readFileMetaInformation();
                 dataset = dis.readDataset(stopTag);
                 if (fmi != null) {
-                    dataset.addAll(fmi);
+                    Dcm4cheConvert.addFileMetaInformation(dataset, fmi);
                 }
             } catch (IOException e) {
                 throw new MizerException(e);
@@ -320,7 +320,7 @@ public class DicomObjectFactory {
                 Attributes fmi = dis.readFileMetaInformation();
                 dataset = dis.readDataset();
                 if (fmi != null) {
-                    dataset.addAll(fmi);
+                    Dcm4cheConvert.addFileMetaInformation(dataset, fmi);
                 }
             } catch (IOException e) {
                 throw new MizerException(e);
@@ -1254,7 +1254,7 @@ public class DicomObjectFactory {
                 Attributes fmi = dis.readFileMetaInformation();
                 dataset = dis.readDataset();
                 if (fmi != null) {
-                    dataset.addAll(fmi);
+                    Dcm4cheConvert.addFileMetaInformation(dataset, fmi);
                 }
             } catch (IOException e) {
                 throw new MizerException(e);

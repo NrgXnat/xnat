@@ -415,7 +415,9 @@ public class XDATUser extends XdatUser implements UserI, Serializable {
                 throw new IllegalArgumentException("Can't remove the administrator role from user " + getUsername() + ": there are no other enabled verified users as administrators!");
             }
         }
-        if (deleteXftRole(authenticatedUser, role) || deleteUserRole(authenticatedUser, role)) {
+        final boolean deletedXftRole  = deleteXftRole(authenticatedUser, role);
+        final boolean deletedUserRole = deleteUserRole(authenticatedUser, role);
+        if (deletedXftRole || deletedUserRole) {
             XDAT.triggerUserIEvent(getUsername(), XftItemEvent.UPDATE, ImmutableMap.<String, Object>of(OPERATION, OPERATION_DELETE_ROLE, ROLE, role));
             return true;
         }

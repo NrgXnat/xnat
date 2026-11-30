@@ -223,13 +223,20 @@ public abstract class SecureAction extends VelocitySecureAction {
      * Indicates whether a bearer request can skip the CSRF check: it has no session, and it isn't a write sent by a
      * browser. A request with a session is checked even with a bearer header, since the session may be what
      * authenticated it. A browser write is checked because a proxy can turn a browser's cookie into a bearer header,
-     * which makes the token as ambient as a cookie; browsers send Origin on every POST, PUT and DELETE, while desktop
-     * tools and scripts don't.
+     * which makes the token as ambient as a cookie. Browsers send Origin on POST, PUT and DELETE, and Sec-Fetch-Site on
+     * every request, which page script can't remove and a proxy that strips Origin leaves in place. Sec-Fetch-Site is
+     * "none" only for a request the user starts themselves, never one a page makes, and Electron's session.fetch()
+     * sends "none" too, so it doesn't count. Desktop tools and scripts send no Origin.
      */
     private static boolean isCsrfExemptBearerRequest(final HttpServletRequest request) {
         return StringUtils.startsWithIgnoreCase(request.getHeader(AUTH_HEADER_NAME), BEARER_PREFIX)
                && request.getSession(false) == null
-               && !(isTokenCheckedMethod(request) && request.getHeader(ORIGIN) != null);
+               && !(isTokenCheckedMethod(request) && isSentByBrowser(request));
+    }
+
+    private static boolean isSentByBrowser(final HttpServletRequest request) {
+        final String site = request.getHeader(SEC_FETCH_SITE);
+        return request.getHeader(ORIGIN) != null || (site != null && !StringUtils.equalsIgnoreCase(site, "none"));
     }
 
     private static boolean isTokenCheckedMethod(final HttpServletRequest request) {
@@ -357,6 +364,7 @@ public abstract class SecureAction extends VelocitySecureAction {
     private static final String CSRF_MESSAGE_FORMAT    = "%s on URL: %s from %s:\nHeaders:\n%s\nCookies:\n%s";
     private static final String AUTH_HEADER_NAME       = "Authorization";
     private static final String BEARER_PREFIX          = "Bearer ";
+    private static final String SEC_FETCH_SITE         = "Sec-Fetch-Site";
     private static final String AUTH_HEADER_MASK_VALUE = "XXXXXXXXX";
     private static final String NO_HEADERS_OR_COOKIES  = " * <none>";
 }

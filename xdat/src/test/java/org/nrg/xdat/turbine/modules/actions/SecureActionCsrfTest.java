@@ -29,7 +29,8 @@ import static org.mockito.Mockito.when;
 /**
  * Tests {@link SecureAction#isCsrfTokenOk(javax.servlet.http.HttpServletRequest, boolean)} for requests from a browser
  * user agent: a request authenticated by a bearer token with no HTTP session skips the check unless it is a write that
- * carries an Origin header, and every request with a session or without a bearer header is checked as before.
+ * carries an Origin header or a Sec-Fetch-Site header other than "none", and every request with a session or without a
+ * bearer header is checked as before.
  */
 public class SecureActionCsrfTest {
     private static final String BROWSER    = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
@@ -62,8 +63,37 @@ public class SecureActionCsrfTest {
     }
 
     @Test
-    public void bearerWithoutSessionSkipsTheCheckForAWriteWithoutOrigin() throws InvalidCsrfException {
+    public void bearerWithoutSessionSkipsTheCheckForAWriteWithoutOriginOrSecFetchSite() throws InvalidCsrfException {
         assertThat(SecureAction.isCsrfTokenOk(browserRequest("POST", "bearer abc.def.ghi"), false)).isTrue();
+    }
+
+    @Test
+    public void bearerWithoutSessionIsCheckedForAWriteWithSecFetchSiteAndNoOrigin() {
+        for (final String method : new String[]{"POST", "PUT", "DELETE"}) {
+            for (final String site : new String[]{"cross-site", "same-site", "same-origin"}) {
+                final MockHttpServletRequest request = browserRequest(method, "Bearer abc.def.ghi");
+                request.addHeader("Sec-Fetch-Site", site);
+                assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(request, false)).as(method + " " + site).isInstanceOf(InvalidCsrfException.class);
+            }
+        }
+    }
+
+    @Test
+    public void bearerWithoutSessionSkipsTheCheckForAWriteWithSecFetchSiteNone() throws InvalidCsrfException {
+        for (final String method : new String[]{"POST", "PUT", "DELETE"}) {
+            final MockHttpServletRequest request = browserRequest(method, "Bearer abc.def.ghi");
+            request.addHeader("Sec-Fetch-Site", "none");
+            assertThat(SecureAction.isCsrfTokenOk(request, false)).as(method).isTrue();
+            assertThat(request.getSession(false)).as(method).isNull();
+        }
+    }
+
+    @Test
+    public void bearerWithoutSessionSkipsTheCheckForAReadWithSecFetchSite() throws InvalidCsrfException {
+        final MockHttpServletRequest request = browserRequest("GET", "Bearer abc.def.ghi");
+        request.addHeader("Sec-Fetch-Site", "cross-site");
+        assertThat(SecureAction.isCsrfTokenOk(request, false)).isTrue();
+        assertThat(request.getSession(false)).isNull();
     }
 
     @Test

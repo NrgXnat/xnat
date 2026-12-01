@@ -1,0 +1,68 @@
+/*
+ * web: org.nrg.xnat.archive.AnonymizedDicomListener
+ * XNAT http://www.xnat.org
+ * Copyright (c) 2005-2026, Washington University School of Medicine and Howard Hughes Medical Institute
+ * All Rights Reserved
+ *
+ * Released under the Simplified BSD.
+ */
+
+package org.nrg.xnat.archive;
+
+import org.nrg.dicom.mizer.objects.DicomObjectI;
+import org.nrg.xnat.helpers.prearchive.SessionData;
+
+import java.util.Map;
+
+/**
+ * Told about each DICOM instance {@link GradualDicomImporter} stores, with the header as it was received and the
+ * header as it was stored. Implemented by a Spring bean, in XNAT or in a plugin; the importer finds every bean of
+ * this type. A listener is how code that knows an instance by the identifiers it arrived with, such as its Study
+ * and Series Instance UIDs, learns what an anonymization script turned them into.
+ * <p>
+ * A listener observes. It cannot reject the instance, and it must not change anything it is given.
+ * <p>
+ * What it covers is the scripts that run as an instance is received: the site-wide script and a script sent with the
+ * request. A project's own anonymization script runs later, when the session is archived, renamed or moved, and may
+ * change the identifiers again; no listener is told of that. Only {@link GradualDicomImporter} calls listeners, which
+ * is every instance received over DICOM or DICOMweb, from the inbox, or from an uploaded DICOM archive. An upload of
+ * a whole session through the session importer does not.
+ * <p>
+ * One bean is called from every thread that is receiving, at the same time, so an implementation must be thread-safe.
+ */
+public interface AnonymizedDicomListener {
+    /**
+     * Called once each time a received instance has been stored, after the site-wide script and any script sent with
+     * the request have run on it and the file is in place. An instance sent again is stored again, and the listener is
+     * called again. It is not called for an instance a script or an archive processor rejected, or one that failed to
+     * import.
+     * <p>
+     * It is also called when no script ran, with <b>scriptApplied</b> false, so a listener can tell that an instance
+     * was stored as it arrived.
+     * <p>
+     * Both objects are for reading header elements only. Either may be partial: when the importer expects no script
+     * it reads no further than the elements its identifier needs to place the instance, which with the identifiers
+     * XNAT provides include the Study and Series Instance UIDs. Bulk data such as pixel data is not loaded, and must
+     * not be read through these objects. Neither object may be kept after the call returns: the importer releases what
+     * they refer to.
+     * <p>
+     * The call is made on the thread that received the instance, so a slow listener slows the import. Anything a
+     * listener throws is logged and otherwise ignored: the instance is already stored.
+     * <p>
+     * There is one case in which a stored instance is not reported. When a script had to be applied to the file after
+     * it was written, the stored header is read back from the file; if that read fails, there is nothing to report, and
+     * the importer logs an error naming the instance instead.
+     *
+     * @param original      The header as it was received, before any archive processor or script. Read-only.
+     * @param anonymized    The header as it was stored. When <b>scriptApplied</b> is false it differs from
+     *                      <b>original</b> by what an archive processor changed and by the sender's AE title, which
+     *                      the importer records in the file meta information.
+     * @param scriptApplied Whether at least one anonymization script ran on the instance.
+     * @param session       The prearchive or direct-archive session the instance was stored in. Not to be changed.
+     * @param parameters    The parameters of the import request. Read-only.
+     *
+     * @throws Exception When the listener fails. The importer logs it and carries on.
+     */
+    void afterAnonymization(DicomObjectI original, DicomObjectI anonymized, boolean scriptApplied,
+                            SessionData session, Map<String, Object> parameters) throws Exception;
+}

@@ -37,6 +37,8 @@ import static org.mockito.Mockito.mock;
  * from extension to xdat_meta_element. Needs Docker; skipped without it.
  */
 public class DropLowCardinalityHashIndexesTest {
+    private static final String TRUNCATED_META_TABLE = "plugin_" + "a".repeat(48) + "_meta_da";
+
     private static PostgreSQLContainer<?> postgres;
     private static PGSimpleDataSource     dataSource;
     private static JdbcTemplate           template;
@@ -104,6 +106,49 @@ public class DropLowCardinalityHashIndexesTest {
         task.dropIndexes();
 
         assertThat(task.dropIndexes()).isEmpty();
+    }
+
+    @Test
+    public void keepsTheHashIndexWhenTheBtreeIsPartial() {
+        template.execute("DROP INDEX xnat_scan_extension1; CREATE INDEX xnat_scan_extension1 ON xnat_scan (extension) WHERE extension = 1");
+
+        assertThat(task().dropIndexes()).doesNotContain("public.xnat_scan_extension1_hash");
+        assertThat(hashIndexes()).contains("xnat_scan_extension1_hash");
+    }
+
+    @Test
+    public void keepsTheHashIndexWhenTheBtreeIsInvalid() {
+        template.update("UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'xnat_scan_extension1'::regclass");
+
+        assertThat(task().dropIndexes()).doesNotContain("public.xnat_scan_extension1_hash");
+        assertThat(hashIndexes()).contains("xnat_scan_extension1_hash");
+    }
+
+    @Test
+    public void keepsHashIndexesOnColumnsThatAreNotXftReferences() {
+        template.execute("""
+                         CREATE TABLE plugin_records (id int PRIMARY KEY, extension int, insert_user_xdat_user_id int);
+                         CREATE INDEX plugin_records_extension ON plugin_records (extension);
+                         CREATE INDEX plugin_records_extension_hash ON plugin_records USING HASH (extension);
+                         CREATE INDEX plugin_records_insert_user ON plugin_records (insert_user_xdat_user_id);
+                         CREATE INDEX plugin_records_insert_user_hash ON plugin_records USING HASH (insert_user_xdat_user_id);
+                         """);
+
+        assertThat(task().dropIndexes()).doesNotContain("public.plugin_records_extension_hash", "public.plugin_records_insert_user_hash");
+        assertThat(hashIndexes()).contains("plugin_records_extension_hash", "plugin_records_insert_user_hash");
+    }
+
+    @Test
+    public void dropsTheHashIndexesOfAMetaDataTableWhoseNameXftTruncated() {
+        template.execute("CREATE TABLE " + TRUNCATED_META_TABLE + " (meta_data_id int PRIMARY KEY, insert_user_xdat_user_id int REFERENCES xdat_user, "
+                         + "activation_user_xdat_user_id int REFERENCES xdat_user);"
+                         + "CREATE INDEX long_insert_user ON " + TRUNCATED_META_TABLE + " (insert_user_xdat_user_id);"
+                         + "CREATE INDEX long_insert_user_hash ON " + TRUNCATED_META_TABLE + " USING HASH (insert_user_xdat_user_id);"
+                         + "CREATE INDEX long_activation_user ON " + TRUNCATED_META_TABLE + " (activation_user_xdat_user_id);"
+                         + "CREATE INDEX long_activation_user_hash ON " + TRUNCATED_META_TABLE + " USING HASH (activation_user_xdat_user_id)");
+
+        assertThat(task().dropIndexes()).contains("public.long_insert_user_hash", "public.long_activation_user_hash");
+        assertThat(hashIndexes()).doesNotContain("long_insert_user_hash", "long_activation_user_hash");
     }
 
     /**

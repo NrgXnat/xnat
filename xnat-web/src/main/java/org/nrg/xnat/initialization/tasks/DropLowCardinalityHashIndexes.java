@@ -28,8 +28,10 @@ import java.util.List;
  * Drops the hash indexes XFT used to create on columns that hold only a few distinct values: insert_user and
  * activation_user on every meta_data table, and the extension column that records each row's data type. Each insert
  * into one of these indexes walks a bucket chain as long as the table, so archiving slows as the site grows. XFT no
- * longer creates them; this removes them from existing databases. The btree index on each column stays, and an index
- * is only dropped when that btree exists.
+ * longer creates them; this removes them from existing databases. The columns are found by the foreign keys XFT gives
+ * them, to xdat_user and xdat_meta_element, not by table name: XFT truncates long table names, which can cut off the
+ * _meta_data suffix. The btree index on each column stays, and a hash index is only dropped when a valid btree on the
+ * same column covers every row.
  *
  * <p>A concurrent drop waits for every transaction that has the table open, and the initialization tasks run one
  * after another, so each drop gives up after 5 seconds of waiting for locks and the task stops trying after 60
@@ -109,13 +111,22 @@ public class DropLowCardinalityHashIndexes extends AbstractInitializingTask {
                                                          JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = i.indkey[0]
                                                      WHERE am.amname = 'hash'
                                                        AND n.nspname = 'public'
-                                                       AND (a.attname = 'extension'
-                                                            OR (t.relname LIKE '%\\_meta\\_data' AND a.attname IN ('insert_user_xdat_user_id', 'activation_user_xdat_user_id')))
+                                                       AND EXISTS (SELECT 1
+                                                                   FROM pg_constraint k
+                                                                   WHERE k.conrelid = t.oid
+                                                                     AND k.contype = 'f'
+                                                                     AND k.conkey = ARRAY[a.attnum]
+                                                                     AND ((a.attname = 'extension' AND k.confrelid = to_regclass('public.xdat_meta_element'))
+                                                                          OR (a.attname IN ('insert_user_xdat_user_id', 'activation_user_xdat_user_id') AND k.confrelid = to_regclass('public.xdat_user'))))
                                                        AND EXISTS (SELECT 1
                                                                    FROM pg_index b
                                                                        JOIN pg_class bc ON bc.oid = b.indexrelid
                                                                        JOIN pg_am bam ON bam.oid = bc.relam
-                                                                   WHERE b.indrelid = i.indrelid AND b.indkey[0] = i.indkey[0] AND bam.amname = 'btree')
+                                                                   WHERE b.indrelid = i.indrelid
+                                                                     AND b.indkey[0] = i.indkey[0]
+                                                                     AND bam.amname = 'btree'
+                                                                     AND b.indisvalid
+                                                                     AND b.indpred IS NULL)
                                                      ORDER BY 1
                                                      """;
 

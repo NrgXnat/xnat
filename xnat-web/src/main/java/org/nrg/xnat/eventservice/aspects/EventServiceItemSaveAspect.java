@@ -108,9 +108,12 @@ public class EventServiceItemSaveAspect {
                 if (!alreadyStored) {
                     // New subject save
                     log.debug("New Subject Data Save" + " : xsiType:" + item.getXSIType());
+                    final String keyBeforeSave = item.getItem().getPKValueString();
                     // ** Proceed with save operation ** //
                     proceedingReturn = joinPoint.proceed();
-                    triggerSubjectCreate(subject, user);
+                    if (!savedAsAnotherItem(item, keyBeforeSave)) {
+                        triggerSubjectCreate(subject, user);
+                    }
 
                 } else if (item instanceof XnatSubjectdataI &&
                         (subject.getExperiments_experiment() == null || subject.getExperiments_experiment().isEmpty())){
@@ -184,6 +187,7 @@ public class EventServiceItemSaveAspect {
             } else if (isItemA(item, XnatType.SUBJECT_ASSESSOR)) {
                 XnatSubjectassessordataI subjectAssessor = item instanceof XnatSubjectassessordataI xsi ? xsi : new XnatSubjectassessordata(item);
                 boolean subAssessorAlreadyStored = xnatObjectIntrospectionService.storedInDatabase(subjectAssessor);
+                final String keyBeforeSave = item.getItem().getPKValueString();
 
                 if (isItemA(item, XnatType.SESSION)) {
                     XnatImagesessiondataI session = item instanceof XnatImagesessiondataI xii ? xii : new XnatImagesessiondata(item);
@@ -192,7 +196,9 @@ public class EventServiceItemSaveAspect {
 
                         // ** Proceed with save operation ** //
                         proceedingReturn = joinPoint.proceed();
-                        triggerSessionCreate(session, user);
+                        if (!savedAsAnotherItem(item, keyBeforeSave)) {
+                            triggerSessionCreate(session, user);
+                        }
                     } else {
                         log.debug("Existing Session Data Save : xsiType: {}", item.getXSIType());
                         List<String> preScanIds = xnatObjectIntrospectionService.getStoredScanIds((XnatExperimentdata) session);
@@ -218,7 +224,7 @@ public class EventServiceItemSaveAspect {
                 if (proceedingReturn == null) {
                     proceedingReturn = joinPoint.proceed();
                 }
-                if (!subAssessorAlreadyStored) {
+                if (!subAssessorAlreadyStored && !savedAsAnotherItem(item, keyBeforeSave)) {
                     triggerSubjectAssessorCreate(subjectAssessor, user);
                 } else {
                     //Subject Assessor Updated - no-op
@@ -283,8 +289,11 @@ public class EventServiceItemSaveAspect {
                 if(!Strings.isNullOrEmpty(assessor.getImagesessionId())){
                     if(!xnatObjectIntrospectionService.storedInDatabase(assessor)) {
                         log.debug("Image Assessor Data Save" + " : xsiType:" + item.getXSIType());
+                        final String keyBeforeSave = item.getItem().getPKValueString();
                         proceedingReturn = joinPoint.proceed();
-                        triggerImageAssessorCreate(assessor, user);
+                        if (!savedAsAnotherItem(item, keyBeforeSave)) {
+                            triggerImageAssessorCreate(assessor, user);
+                        }
                     } else {
                         log.debug("Image Assessor Data Update" + " : xsiType:" + item.getXSIType());
                         proceedingReturn = joinPoint.proceed();
@@ -475,6 +484,14 @@ public class EventServiceItemSaveAspect {
         IMAGE_ASSESSOR,
         SUBJECT_ASSESSOR,
         PROJECT_ASSET
+    }
+
+    /**
+     * Whether a save stored the item as an update of another row rather than creating it. XFT does that when a new
+     * item matches a stored row on its unique fields, such as project and label, and gives the item that row's key.
+     */
+    private static boolean savedAsAnotherItem(final ItemI item, final String keyBeforeSave) {
+        return StringUtils.isNotBlank(keyBeforeSave) && !StringUtils.equals(keyBeforeSave, item.getItem().getPKValueString());
     }
 
     private Boolean isItemA(ItemI item, XnatType type){

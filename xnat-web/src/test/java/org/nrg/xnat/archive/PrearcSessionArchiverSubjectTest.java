@@ -51,6 +51,7 @@ public class PrearcSessionArchiverSubjectTest {
     private static final String LABEL   = "SUBJ_01";
     private static final String OURS    = "XNAT01_S00002";
     private static final String THEIRS  = "XNAT02_S00001";
+    private static final String OTHER   = "XNAT02_S00002";
 
     private final UserI      user  = mock(UserI.class);
     private final EventMetaI event = mock(EventMetaI.class);
@@ -133,6 +134,20 @@ public class PrearcSessionArchiverSubjectTest {
     }
 
     @Test
+    public void aLosingArchiveUsesTheSubjectWithItsExactLabel() throws Exception {
+        // Labels that differ only in case are different subjects, and the case-insensitive lookup can return either.
+        givenAnotherNodeCreatesTheSubjectFirst();
+        final XnatSubjectdata other = subject(OTHER);
+        subjects.when(() -> BaseXnatSubjectdata.GetSubjectByProjectIdentifierCaseInsensitive(eq(PROJECT), eq(LABEL), any(), anyBoolean())).thenReturn(null, other);
+        final XnatImagesessiondata src = mock(XnatImagesessiondata.class);
+
+        archiver(src).fixSubject(event, true);
+
+        verify(src).setSubjectId(THEIRS);
+        verify(src, never()).setSubjectId(OTHER);
+    }
+
+    @Test
     public void aSubjectThatCantBeSavedStillFailsTheArchive() {
         givenTheSaveFails();
 
@@ -142,6 +157,7 @@ public class PrearcSessionArchiverSubjectTest {
     private void givenAnotherNodeCreatesTheSubjectFirst() {
         final XnatSubjectdata theirs = subject(THEIRS);
         subjects.when(() -> BaseXnatSubjectdata.GetSubjectByProjectIdentifierCaseInsensitive(eq(PROJECT), eq(LABEL), any(), anyBoolean())).thenReturn(null, theirs);
+        subjects.when(() -> BaseXnatSubjectdata.GetSubjectByProjectIdentifier(eq(PROJECT), eq(LABEL), any(), anyBoolean())).thenReturn(theirs);
     }
 
     private void givenTheSaveFails() {

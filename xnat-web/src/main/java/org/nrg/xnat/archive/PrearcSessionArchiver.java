@@ -861,9 +861,9 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
             }
 
             // The subject lock holds only within this node. When another node stores the subject first, this save
-            // fails or is applied to that node's subject, and the new ID is never stored.
+            // fails or is applied to that node's subject, which has exactly this label, and the new ID is never stored.
             if (saveFailure != null || XnatSubjectdata.getXnatSubjectdatasById(subjectId, user, false) == null) {
-                final XnatSubjectdata stored = retrieveMatchingSubject(idOrLabel, project, user);
+                final XnatSubjectdata stored = XnatSubjectdata.GetSubjectByProjectIdentifier(project, idOrLabel, user, false);
                 if (stored == null || StringUtils.equals(stored.getId(), subjectId)) {
                     failed("unable to save new subject " + subjectId);
                     throw new ServerException("Unable to save new subject " + subjectId, saveFailure);

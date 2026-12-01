@@ -1,0 +1,338 @@
+package org.nrg.xnat.archive;
+
+import org.dcm4che3.data.Attributes;
+import org.dcm4che3.data.BulkData;
+import org.dcm4che3.data.Tag;
+import org.dcm4che3.data.VR;
+import org.dcm4che3.io.DicomInputStream;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.nrg.dcm.io.ResumableDicomInputStream;
+import org.nrg.dicom.dicomedit.mizer.DE6Mizer;
+import org.nrg.dicom.mizer.objects.AnonymizationResult;
+import org.nrg.dicom.mizer.objects.AnonymizationResultSuccess;
+import org.nrg.dicom.mizer.objects.DicomObjectFactory;
+import org.nrg.dicom.mizer.objects.DicomObjectI;
+import org.nrg.dicom.mizer.service.MizerContext;
+import org.nrg.dicom.mizer.service.impl.BaseMizerService;
+import org.nrg.xnat.helpers.prearchive.SessionData;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * A listener has to see the identifiers an instance arrived with and the ones it was stored under, on each of the
+ * three ways the importer stores an instance: read whole with the scripts run in memory, read in part with no script,
+ * and read in part with a script then run on the written file. Each case here stores an instance the way the importer
+ * does and checks what the listener was given against the file.
+ */
+public class AnonymizedDicomNotifierTest {
+    private static final File FIXTURE = Paths.get("src", "test", "resources", "dicom", "1.MR.head_DHead.4.1.20061214.091206.156000.1632817982.dcm").toFile();
+
+    /**
+     * The last tag of a partial read. The importer reads through the last tag its identifier needs, and takes the
+     * Study and Series Instance UIDs from that header itself; the stock identifiers read through Study Comments.
+     */
+    private static final int ORDINARY_LAST_TAG = Tag.StudyComments;
+
+    private static final String HASHING_SCRIPT = String.join("\n",
+            "version \"6.1\"",
+            "(0020,000D) := hashUID[(0020,000D)]",
+            "(0020,000E) := hashUID[(0020,000E)]");
+
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
+    private BaseMizerService    mizer;
+    private SessionData         session;
+    private Map<String, Object> parameters;
+    private String              receivedStudyUid;
+    private String              receivedSeriesUid;
+
+    @Before
+    public void setUp() throws Exception {
+        mizer = new BaseMizerService(new ArrayList<>(Collections.singletonList(new DE6Mizer())));
+        System.setProperty(ResumableDicomInputStream.SCRATCH_DIR_PROPERTY, folder.newFolder("scratch").getAbsolutePath());
+        session = new SessionData();
+        session.setProject("PROJ");
+        session.setName("SESS");
+        parameters = new HashMap<>();
+        parameters.put(GradualDicomImporter.RECEIVER_AE_TITLE_PARAM, "RECEIVER");
+        final Attributes fixture = readHeader(FIXTURE);
+        receivedStudyUid  = fixture.getString(Tag.StudyInstanceUID);
+        receivedSeriesUid = fixture.getString(Tag.SeriesInstanceUID);
+    }
+
+    @After
+    public void tearDown() {
+        System.clearProperty(ResumableDicomInputStream.SCRATCH_DIR_PROPERTY);
+    }
+
+    @Test
+    public void wholeReadWithAScriptRunInMemoryGivesTheReceivedAndTheStoredIdentifiers() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(recorder));
+        final File stored = new File(folder.getRoot(), "whole.dcm");
+        final List<DicomObjectI> wrappers = new ArrayList<>();
+        try (ReceivedDicomObject received = ReceivedDicomObject.read(new FileInputStream(FIXTURE), null, ORDINARY_LAST_TAG, true)) {
+            final Attributes dataset = received.getDataset();
+            notifier.keepOriginal(dataset);
+            final DicomObjectI wrapper = new DicomObjectFactory.MizerDicomObject(dataset);
+            wrappers.add(wrapper);
+            assertSuccess(mizer.anonymize(wrapper, context()));
+            received.write(dataset, stored, "test");
+            notifier.stored(dataset, true, session, parameters);
+        } finally {
+            wrappers.forEach(DicomObjectI::releaseScratchFiles);
+        }
+
+        assertEquals(1, recorder.calls.size());
+        final Call call = recorder.calls.get(0);
+        assertTrue(call.scriptApplied);
+        assertEquals(receivedStudyUid, call.originalStudyUid);
+        assertEquals(receivedSeriesUid, call.originalSeriesUid);
+        assertNotEquals(receivedStudyUid, call.anonymizedStudyUid);
+        assertNotEquals(receivedSeriesUid, call.anonymizedSeriesUid);
+        final Attributes onDisk = readHeader(stored);
+        assertEquals("the listener is given the Study Instance UID that was stored", onDisk.getString(Tag.StudyInstanceUID), call.anonymizedStudyUid);
+        assertEquals("the listener is given the Series Instance UID that was stored", onDisk.getString(Tag.SeriesInstanceUID), call.anonymizedSeriesUid);
+        assertSame(session, call.session);
+        assertEquals("RECEIVER", call.parameters.get(GradualDicomImporter.RECEIVER_AE_TITLE_PARAM));
+    }
+
+    @Test
+    public void partialReadWithNoScriptGivesTheReceivedIdentifiersTwice() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(recorder));
+        final File stored = new File(folder.getRoot(), "partial.dcm");
+        try (ReceivedDicomObject received = ReceivedDicomObject.read(new FileInputStream(FIXTURE), null, ORDINARY_LAST_TAG, false)) {
+            final Attributes dataset = received.getDataset();
+            assertFalse(received.isWhole());
+            notifier.keepOriginal(dataset);
+            received.write(dataset, stored, "test");
+            notifier.stored(dataset, false, session, parameters);
+        }
+
+        assertEquals(1, recorder.calls.size());
+        final Call call = recorder.calls.get(0);
+        assertFalse(call.scriptApplied);
+        assertEquals(receivedStudyUid, call.originalStudyUid);
+        assertEquals(receivedSeriesUid, call.originalSeriesUid);
+        assertEquals(receivedStudyUid, call.anonymizedStudyUid);
+        assertEquals(receivedSeriesUid, call.anonymizedSeriesUid);
+    }
+
+    @Test
+    public void partialReadWithAScriptRunOnTheFileGivesTheStoredIdentifiersReadBackFromIt() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(recorder));
+        final File stored = new File(folder.getRoot(), "fallback.dcm");
+        try (ReceivedDicomObject received = ReceivedDicomObject.read(new FileInputStream(FIXTURE), null, ORDINARY_LAST_TAG, false)) {
+            final Attributes dataset = received.getDataset();
+            notifier.keepOriginal(dataset);
+            received.write(dataset, stored, "test");
+            assertSuccess(mizer.anonymize(stored, context()));
+            notifier.readBack(stored);
+            notifier.stored(dataset, true, session, parameters);
+        }
+
+        assertEquals(1, recorder.calls.size());
+        final Call call = recorder.calls.get(0);
+        assertTrue(call.scriptApplied);
+        assertEquals(receivedStudyUid, call.originalStudyUid);
+        assertEquals(receivedSeriesUid, call.originalSeriesUid);
+        final Attributes onDisk = readHeader(stored);
+        assertNotEquals(receivedStudyUid, onDisk.getString(Tag.StudyInstanceUID));
+        assertEquals(onDisk.getString(Tag.StudyInstanceUID), call.anonymizedStudyUid);
+        assertEquals(onDisk.getString(Tag.SeriesInstanceUID), call.anonymizedSeriesUid);
+        assertTrue("the pixel data is referenced in the file, not loaded", call.anonymizedPixelData instanceof BulkData);
+    }
+
+    @Test
+    public void whatAProcessorChangesAfterTheReadDoesNotReachTheOriginal() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(recorder));
+        try (ReceivedDicomObject received = ReceivedDicomObject.read(new FileInputStream(FIXTURE), null, ORDINARY_LAST_TAG, true)) {
+            final Attributes dataset = received.getDataset();
+            notifier.keepOriginal(dataset);
+            // As an archive processor that remaps the study would, before any anonymization script.
+            dataset.setString(Tag.StudyInstanceUID, VR.UI, "1.2.3.4");
+            received.write(dataset, new File(folder.getRoot(), "remapped.dcm"), "test");
+            notifier.stored(dataset, false, session, parameters);
+        }
+
+        final Call call = recorder.calls.get(0);
+        assertEquals(receivedStudyUid, call.originalStudyUid);
+        assertEquals("1.2.3.4", call.anonymizedStudyUid);
+        assertFalse(call.scriptApplied);
+    }
+
+    @Test
+    public void aListenerThatThrowsStopsNeitherTheOthersNorTheImport() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+            throw new IllegalStateException("the listener's own failure");
+        };
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Arrays.asList(failing, recorder));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals("the listener after the failing one is still told", 1, recorder.calls.size());
+    }
+
+    @Test
+    public void anErrorFromAListenerStopsNeitherTheOthersNorTheImport() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+            throw new NoClassDefFoundError("a class the listener needs");
+        };
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Arrays.asList(failing, recorder));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(1, recorder.calls.size());
+    }
+
+    @Test
+    public void whatAScriptChangesInsideASequenceDoesNotReachTheOriginal() throws Exception {
+        final List<String> seen = new ArrayList<>();
+        final AnonymizedDicomListener listener = (original, anonymized, scriptApplied, sessionData, params) -> {
+            seen.add(original.getAttributes().getNestedDataset(Tag.ReferencedStudySequence).getString(Tag.ReferencedSOPInstanceUID));
+            seen.add(anonymized.getAttributes().getNestedDataset(Tag.ReferencedStudySequence).getString(Tag.ReferencedSOPInstanceUID));
+        };
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(listener));
+        final Attributes dataset = readHeader(FIXTURE);
+        final Attributes item = new Attributes();
+        item.setString(Tag.ReferencedSOPInstanceUID, VR.UI, "1.2.3");
+        dataset.newSequence(Tag.ReferencedStudySequence, 1).add(item);
+        notifier.keepOriginal(dataset);
+        // As a script that rewrites the UIDs an instance refers to would, in place.
+        dataset.getNestedDataset(Tag.ReferencedStudySequence).setString(Tag.ReferencedSOPInstanceUID, VR.UI, "9.9.9");
+        notifier.stored(dataset, true, session, parameters);
+
+        assertEquals(Arrays.asList("1.2.3", "9.9.9"), seen);
+    }
+
+    @Test
+    public void theListenerCannotChangeTheOriginal() throws Exception {
+        final AnonymizedDicomListener meddling = (original, anonymized, scriptApplied, sessionData, params) ->
+                assertThrows(UnsupportedOperationException.class, () -> original.getAttributes().setString(Tag.StudyInstanceUID, VR.UI, "1.2.3.4"));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(meddling));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(receivedStudyUid, dataset.getString(Tag.StudyInstanceUID));
+    }
+
+    @Test
+    public void theListenerCannotChangeTheRequestParameters() throws Exception {
+        final AnonymizedDicomListener meddling = (original, anonymized, scriptApplied, sessionData, params) ->
+                assertThrows(UnsupportedOperationException.class, () -> params.put("prevent_anon", "true"));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(meddling));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertFalse(parameters.containsKey("prevent_anon"));
+    }
+
+    @Test
+    public void aFailedReadBackTellsNoListenerRatherThanGivingItTheHeaderFromBeforeTheScript() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(recorder));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.readBack(new File(folder.getRoot(), "not-there.dcm"));
+        notifier.stored(dataset, true, session, parameters);
+
+        assertTrue(recorder.calls.isEmpty());
+    }
+
+    @Test
+    public void withNoListenerNothingIsCopiedOrReadBack() throws Exception {
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.emptyList());
+        // A dataset that cannot be copied and a file that cannot be read: either would throw if it were touched.
+        notifier.keepOriginal(null);
+        notifier.readBack(null);
+        notifier.stored(null, true, session, parameters);
+    }
+
+    @Test
+    public void theOriginalIsACopyTheImporterDoesNotShare() throws Exception {
+        final List<DicomObjectI> originals = new ArrayList<>();
+        final AnonymizedDicomListener keeper = (original, anonymized, scriptApplied, sessionData, params) -> originals.add(original);
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(keeper));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertNotSame(dataset, originals.get(0).getAttributes());
+    }
+
+    private MizerContext context() throws Exception {
+        return mizer.createContext("PROJ", "SUBJ", "SESS", 7L, HASHING_SCRIPT, true, false);
+    }
+
+    private static void assertSuccess(final AnonymizationResult result) {
+        assertTrue(result.getMessage(), result instanceof AnonymizationResultSuccess);
+    }
+
+    private static Attributes readHeader(final File file) throws IOException {
+        try (DicomInputStream in = new DicomInputStream(file)) {
+            return in.readDatasetUntilPixelData();
+        }
+    }
+
+    /** What one call gave the listener, read during the call: the objects are not to be kept after it. */
+    private static final class Call {
+        String              originalStudyUid;
+        String              originalSeriesUid;
+        String              anonymizedStudyUid;
+        String              anonymizedSeriesUid;
+        Object              anonymizedPixelData;
+        boolean             scriptApplied;
+        SessionData         session;
+        Map<String, Object> parameters;
+    }
+
+    private static final class Recorder implements AnonymizedDicomListener {
+        final List<Call> calls = new ArrayList<>();
+
+        @Override
+        public void afterAnonymization(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
+                                       final SessionData session, final Map<String, Object> parameters) {
+            final Call call = new Call();
+            call.originalStudyUid    = original.getString(Tag.StudyInstanceUID);
+            call.originalSeriesUid   = original.getString(Tag.SeriesInstanceUID);
+            call.anonymizedStudyUid  = anonymized.getString(Tag.StudyInstanceUID);
+            call.anonymizedSeriesUid = anonymized.getString(Tag.SeriesInstanceUID);
+            call.anonymizedPixelData = anonymized.getAttributes().getValue(Tag.PixelData);
+            call.scriptApplied       = scriptApplied;
+            call.session             = session;
+            call.parameters          = parameters;
+            calls.add(call);
+        }
+    }
+}

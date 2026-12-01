@@ -466,7 +466,9 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
             } catch (Exception e) {
                 try {
                     Thread.sleep(10000);
-                } catch (InterruptedException ignored) {
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw e;
                 }
                 fixSubject(c, true);
             }

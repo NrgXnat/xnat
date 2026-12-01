@@ -11,11 +11,18 @@ import org.nrg.xdat.XDAT;
 import org.nrg.xdat.base.BaseElement;
 import org.nrg.xdat.om.XnatImagesessiondata;
 import org.nrg.xdat.om.XnatSubjectdata;
+import org.nrg.xdat.om.base.BaseXnatExperimentdata;
 import org.nrg.xdat.om.base.BaseXnatSubjectdata;
 import org.nrg.xdat.om.base.auto.AutoXnatSubjectdata;
+import org.nrg.xft.XFTItem;
+import org.nrg.xft.event.EventDetails;
 import org.nrg.xft.event.EventMetaI;
+import org.nrg.xft.event.persist.PersistentWorkflowI;
+import org.nrg.xft.event.persist.PersistentWorkflowUtils;
 import org.nrg.xft.security.UserI;
 import org.nrg.xft.utils.SaveItemHelper;
+import org.nrg.xnat.helpers.prearchive.PrearcSession;
+import org.nrg.xnat.helpers.xmlpath.XMLPathShortcuts;
 
 import java.sql.SQLException;
 import java.util.Arrays;
@@ -28,12 +35,16 @@ import java.util.concurrent.TimeoutException;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.awaitility.Awaitility.await;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.instanceOf;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
@@ -148,6 +159,35 @@ public class PrearcSessionArchiverSubjectTest {
     }
 
     @Test
+    public void anArchiveInterruptedWhileWaitingForTheSubjectEnds() throws Exception {
+        final XnatSubjectdata theirs  = subject(THEIRS);
+        final CountDownLatch  holding = new CountDownLatch(1);
+        final CountDownLatch  release = new CountDownLatch(1);
+        start(new FutureTask<>(() -> lookUp(() -> {
+            holding.countDown();
+            release.await(30, SECONDS);
+            return theirs;
+        }), null));
+        try {
+            assertTrue(holding.await(10, SECONDS));
+            final FutureTask<Exception> archive       = new FutureTask<>(this::archive);
+            final Thread                archiveThread = start(archive);
+            await().atMost(10, SECONDS).until(() -> waitingInArchiver(archiveThread));
+
+            archiveThread.interrupt();
+            try {
+                final Exception failure = archive.get(2, SECONDS);
+                assertThat(failure, instanceOf(ServerException.class));
+                assertThat(failure.getMessage(), startsWith("Interrupted while waiting"));
+            } catch (TimeoutException e) {
+                fail("The interrupted archive was still running 2 seconds later");
+            }
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
     public void aSubjectThatCantBeSavedStillFailsTheArchive() {
         givenTheSaveFails();
 
@@ -175,6 +215,33 @@ public class PrearcSessionArchiverSubjectTest {
         }
     }
 
+    // Runs the whole archive up to the subject, with what comes before it mocked.
+    private Exception archive() {
+        try (final MockedStatic<BaseXnatSubjectdata> threadSubjects = mockStatic(BaseXnatSubjectdata.class);
+             final MockedStatic<XMLPathShortcuts> shortcuts = mockStatic(XMLPathShortcuts.class);
+             final MockedStatic<BaseElement> elements = mockStatic(BaseElement.class);
+             final MockedStatic<BaseXnatExperimentdata> experiments = mockStatic(BaseXnatExperimentdata.class);
+             final MockedStatic<PersistentWorkflowUtils> workflows = mockStatic(PersistentWorkflowUtils.class)) {
+            final XnatImagesessiondata src    = mock(XnatImagesessiondata.class);
+            final XnatSubjectdata      theirs = subject(THEIRS);
+            when(src.getLabel()).thenReturn("SESS_01");
+            threadSubjects.when(() -> BaseXnatSubjectdata.GetSubjectByProjectIdentifierCaseInsensitive(eq(PROJECT), eq(LABEL), any(), anyBoolean())).thenReturn(theirs);
+            shortcuts.when(() -> XMLPathShortcuts.identifyUsableFields(any(), any(), anyBoolean())).thenReturn(new HashMap<>());
+            elements.when(() -> BaseElement.GetGeneratedItem(any())).thenReturn(src);
+            experiments.when(() -> BaseXnatExperimentdata.cleanValue(any())).thenCallRealMethod();
+            experiments.when(BaseXnatExperimentdata::CreateNewID).thenReturn("XNAT01_E00001");
+            workflows.when(() -> PersistentWorkflowUtils.buildOpenWorkflow(any(UserI.class), nullable(XFTItem.class), any(EventDetails.class))).thenReturn(mock(PersistentWorkflowI.class));
+            final PrearcSession session = mock(PrearcSession.class);
+            when(session.getUrl()).thenReturn("/prearchive/projects/" + PROJECT + "/20261201_000000/SESS_01");
+            final Map<String, Object> params = params();
+            params.put(PrearcSessionArchiver.PARAM_SESSION, "SESS_01");
+            new PrearcSessionArchiver(StatusMessage.DO_NOT_TRACK, src, session, user, PROJECT, params, false, false, false, false).call();
+            return null;
+        } catch (Exception e) {
+            return e;
+        }
+    }
+
     private static Thread start(final Runnable task) {
         final Thread thread = new Thread(task);
         thread.setDaemon(true);
@@ -185,13 +252,17 @@ public class PrearcSessionArchiverSubjectTest {
     private static boolean waitingInArchiver(final Thread thread) {
         final Thread.State state = thread.getState();
         return (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING)
-               && Arrays.stream(thread.getStackTrace()).anyMatch(frame -> frame.getClassName().equals(PrearcSessionArchiver.class.getName()));
+               && Arrays.stream(thread.getStackTrace()).anyMatch(frame -> frame.getMethodName().equals("getOrCreateSubject"));
     }
 
     private PrearcSessionArchiver archiver(final XnatImagesessiondata src) {
+        return new PrearcSessionArchiver(StatusMessage.DO_NOT_TRACK, src, null, user, PROJECT, params(), false, false, false, false);
+    }
+
+    private static Map<String, Object> params() {
         final Map<String, Object> params = new HashMap<>();
         params.put(PrearcSessionArchiver.PARAM_SUBJECT, LABEL);
-        return new PrearcSessionArchiver(StatusMessage.DO_NOT_TRACK, src, null, user, PROJECT, params, false, false, false, false);
+        return params;
     }
 
     private static XnatSubjectdata subject(final String id) {

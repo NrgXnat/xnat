@@ -14,9 +14,13 @@ import org.nrg.xft.schema.XFTManager;
 import org.nrg.xnat.services.XnatAppInfo;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -26,6 +30,10 @@ import java.util.List;
  * into one of these indexes walks a bucket chain as long as the table, so archiving slows as the site grows. XFT no
  * longer creates them; this removes them from existing databases. The btree index on each column stays, and an index
  * is only dropped when that btree exists.
+ *
+ * <p>A concurrent drop waits for every transaction that has the table open, and the initialization tasks run one
+ * after another, so each drop gives up after 5 seconds of waiting for locks and the task stops trying after 60
+ * seconds. What it leaves is dropped on a later start.</p>
  */
 @Component
 @Slf4j
@@ -55,10 +63,16 @@ public class DropLowCardinalityHashIndexes extends AbstractInitializingTask {
 
     List<String> dropIndexes() {
         final long         start   = System.currentTimeMillis();
+        final List<String> indexes = _template.queryForList(QUERY_FIND_INDEXES, String.class);
         final List<String> dropped = new ArrayList<>();
-        for (final String index : _template.queryForList(QUERY_FIND_INDEXES, String.class)) {
+        for (int i = 0; i < indexes.size(); i++) {
+            if (System.currentTimeMillis() - start > MAX_RUN_SECONDS * 1000L) {
+                log.warn("Stopped dropping hash indexes on low-cardinality columns after {} seconds; a later start will try the {} left.", MAX_RUN_SECONDS, indexes.size() - i);
+                break;
+            }
+            final String index = indexes.get(i);
             try {
-                _template.execute("DROP INDEX CONCURRENTLY IF EXISTS " + index);
+                _template.execute((ConnectionCallback<Void>) connection -> drop(connection, index));
                 dropped.add(index);
             } catch (DataAccessException e) {
                 log.warn("Couldn't drop the hash index {}. It only slows inserts; the next start will try again.", index, e);
@@ -69,6 +83,21 @@ public class DropLowCardinalityHashIndexes extends AbstractInitializingTask {
         }
         return dropped;
     }
+
+    private static Void drop(final Connection connection, final String index) throws SQLException {
+        try (final Statement statement = connection.createStatement()) {
+            statement.execute("SET lock_timeout = '" + LOCK_TIMEOUT + "'");
+            try {
+                statement.execute("DROP INDEX CONCURRENTLY IF EXISTS " + index);
+            } finally {
+                statement.execute("RESET lock_timeout");
+            }
+        }
+        return null;
+    }
+
+    private static final String LOCK_TIMEOUT    = "5s";
+    private static final int    MAX_RUN_SECONDS = 60;
 
     private static final String QUERY_FIND_INDEXES = """
                                                      SELECT format('%I.%I', n.nspname, c.relname)

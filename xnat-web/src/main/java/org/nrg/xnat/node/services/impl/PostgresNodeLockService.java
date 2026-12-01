@@ -279,18 +279,22 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
                 work.run();
                 return true;
             }
+            boolean ran = false;
             try {
                 final Long taken = onLockThread("run once \"" + name + "\"", () -> claimOnLockThread(name, run, cycle.toMillis()), null);
                 if (taken == null) {
                     return false;
                 }
+                ran = true;
                 log.debug("Run-once \"{}\": node {} runs cycle {}", name, _nodeId, taken);
                 work.run();
                 return true;
             } finally {
-                // Queued even when the claim timed out, so a claim that completes late still releases its run lock.
+                // Queued even when the claim timed out: a claim that completes after this call gave up on it still
+                // holds its locks, and must give them back.
+                final boolean workRan = ran;
                 try {
-                    _lockExecutor.execute(() -> releaseOnLockThread(name, run));
+                    _lockExecutor.execute(() -> releaseOnLockThread(name, run, workRan));
                 } catch (RejectedExecutionException ignored) {
                     // Closing, and closing the connection releases the lock.
                 }
@@ -537,16 +541,19 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
             return null;
         }
         return runSql("run once \"" + name + "\"", connection -> {
+            final Integer runKey = tryLock(connection, RUN_KEY_SPACE, name);
+            if (runKey == null) {
+                log.debug("Run-once \"{}\": skipped on node {}, another node is running it", name, _nodeId);
+                return null;
+            }
+            // Read under the run lock. A node lets go of a cycle it ran only while it holds the run lock for a later
+            // one, so the cycle read here can't be one that another node has run and let go of meanwhile.
             final long    cycle          = currentCycle(connection, cycleMillis);
             final String  cycleName      = name + ":" + cycleMillis + ":" + cycle;
             final boolean sameConnection = run.connection == connection;
             if (sameConnection && cycleName.equals(run.cycleName)) {
+                unlock(connection, RUN_KEY_SPACE, runKey);
                 log.debug("Run-once \"{}\": node {} has already run cycle {}", name, _nodeId, cycle);
-                return null;
-            }
-            final Integer runKey = tryLock(connection, RUN_KEY_SPACE, name);
-            if (runKey == null) {
-                log.debug("Run-once \"{}\": skipped cycle {} on node {}, another node is running it", name, cycle, _nodeId);
                 return null;
             }
             final Integer cycleKey = tryLock(connection, CYCLE_KEY_SPACE, cycleName);
@@ -566,16 +573,29 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
         });
     }
 
-    private void releaseOnLockThread(final String name, final Run run) {
-        final Integer runKey = run.runKey;
+    /**
+     * Releases the run lock after a claim. When the work didn't run because the caller stopped waiting for the
+     * claim, the cycle lock is released too, so the cycle can still be run.
+     */
+    private void releaseOnLockThread(final String name, final Run run, final boolean workRan) {
+        final Integer runKey   = run.runKey;
+        final Integer cycleKey = run.cycleKey;
         run.runKey = null;
+        if (runKey != null && !workRan) {
+            run.cycleKey  = null;
+            run.cycleName = null;
+        }
         if (runKey == null || _connection == null || _connection != run.connection) {
-            // Never taken, or taken on a connection that is gone and took the lock with it.
+            // Never taken, or taken on a connection that is gone and took the locks with it.
             return;
         }
         try {
             runSql("release run once \"" + name + "\"", connection -> {
                 unlock(connection, RUN_KEY_SPACE, runKey);
+                if (!workRan) {
+                    unlock(connection, CYCLE_KEY_SPACE, cycleKey);
+                    log.debug("Run-once \"{}\": node {} gave back a cycle its caller stopped waiting for", name, _nodeId);
+                }
                 return null;
             });
         } catch (SQLException e) {

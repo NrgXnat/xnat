@@ -623,6 +623,50 @@ public class PostgresNodeLockServiceTest {
     }
 
     @Test
+    public void delayedClaimDoesNotRerunACycleAnotherNodeHasRun() throws Exception {
+        final PostgresNodeLockService a      = node("A");
+        final PostgresNodeLockService b      = node("B");
+        final Duration                cycle  = Duration.ofMillis(300);
+        final AtomicInteger           aRuns  = new AtomicInteger();
+        final ExecutorService         runner = Executors.newSingleThreadExecutor();
+        try {
+            awaitCycleStart(cycle);
+            assertThat(b.runOnce(RUN, cycle, NOTHING)).isTrue();
+
+            // A's claim reads the cycle B has just run, and the reply is held back until the next cycle, in which B
+            // runs again and lets go of the cycle before.
+            InstrumentedTestDriver.pauseAfterNextQueries("clock_timestamp()", 1, Duration.ofMillis(450));
+            final Future<Boolean> aRun = runner.submit(() -> a.runOnce(RUN, cycle, aRuns::incrementAndGet));
+            awaitCycleStart(cycle);
+            b.runOnce(RUN, cycle, NOTHING);
+
+            assertThat(aRun.get(WAIT.toMillis(), TimeUnit.MILLISECONDS)).isFalse();
+            assertThat(aRuns).hasValue(0);
+        } finally {
+            runner.shutdownNow();
+        }
+    }
+
+    @Test
+    public void claimThatTimesOutGivesTheCycleBack() {
+        final PostgresNodeLockService a     = node("A");
+        final PostgresNodeLockService b     = node("B");
+        final Duration                cycle = Duration.ofSeconds(3);
+        final AtomicInteger           runs  = new AtomicInteger();
+        final Duration                late  = CHECK_TIMEOUT.multipliedBy(2).plus(Duration.ofMillis(100));
+
+        final long started = awaitCycleStart(cycle);
+        // A stops waiting for its claim after twice the check timeout; the claim completes after that.
+        InstrumentedTestDriver.pauseAfterNextQueries("clock_timestamp()", 1, late);
+        assertThat(a.runOnce(RUN, cycle, runs::incrementAndGet)).isFalse();
+        sleep(late);
+
+        assertThat(b.runOnce(RUN, cycle, runs::incrementAndGet)).isTrue();
+        assertThat(runs).hasValue(1);
+        assertThat(currentCycle(cycle)).isEqualTo(started);
+    }
+
+    @Test
     public void runOnceWithLocksDisabledRunsOnlyOnThePrimary() {
         final NodeLockConnectionSettings badDriver = new NodeLockConnectionSettings("org.nrg.NoSuchDriver", postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
         final PostgresNodeLockService    primary   = start(new PostgresNodeLockService("A", false, () -> true, badDriver, TICK, CHECK_TIMEOUT, MAX_TIMEOUTS));

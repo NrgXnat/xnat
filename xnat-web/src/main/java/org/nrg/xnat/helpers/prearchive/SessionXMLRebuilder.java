@@ -13,13 +13,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.nrg.framework.exceptions.NrgServiceError;
 import org.nrg.framework.exceptions.NrgServiceRuntimeException;
-import org.nrg.framework.task.XnatTask;
-import org.nrg.framework.task.services.XnatTaskService;
+import org.nrg.framework.node.NodeLockService;
 import org.nrg.xft.exception.InvalidPermissionException;
 import org.nrg.xft.security.UserI;
 import org.nrg.xnat.services.XnatAppInfo;
 import org.nrg.xnat.services.messaging.prearchive.PrearchiveOperationRequest;
-import org.nrg.xnat.task.AbstractXnatTask;
+import org.nrg.xnat.task.AbstractRunOnceTask;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jms.core.JmsTemplate;
 
@@ -27,6 +26,7 @@ import javax.inject.Provider;
 import java.io.File;
 import java.io.IOException;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.Calendar;
 import java.util.List;
 
@@ -35,19 +35,23 @@ import static org.nrg.xnat.archive.Operation.Rebuild;
 /**
  * The Class SessionXMLRebuilder.
  */
-@XnatTask(taskId = "SessionXMLRebuilder", description = "Session XML Rebuilder", defaultExecutionResolver = "SingleNodeExecutionResolver", executionResolverConfigurable = true)
 @Slf4j
-public class SessionXMLRebuilder extends AbstractXnatTask {
+public class SessionXMLRebuilder extends AbstractRunOnceTask {
+    public static final String LOCK = "xnat:session-xml-rebuilder";
+
     /**
      * Instantiates a new session XML rebuilder.
      *
-     * @param provider    the provider
-     * @param appInfo     the app info
-     * @param jmsTemplate the jms template
-     * @param interval    the interval
+     * @param provider        the provider
+     * @param nodeLockService the node lock service
+     * @param appInfo         the app info
+     * @param jmsTemplate     the jms template
+     * @param jdbcTemplate    the jdbc template
+     * @param interval        the interval
+     * @param cycle           how often each node schedules the rebuilder
      */
-    public SessionXMLRebuilder(final Provider<UserI> provider, final XnatTaskService taskService, final XnatAppInfo appInfo, final JmsTemplate jmsTemplate, final JdbcTemplate jdbcTemplate, final double interval) {
-        super(taskService, true, appInfo, jdbcTemplate);
+    public SessionXMLRebuilder(final Provider<UserI> provider, final NodeLockService nodeLockService, final XnatAppInfo appInfo, final JmsTemplate jmsTemplate, final JdbcTemplate jdbcTemplate, final double interval, final Duration cycle) {
+        super(nodeLockService, LOCK, cycle, appInfo, jdbcTemplate);
         _provider = provider;
         _interval = interval;
         _jmsTemplate = jmsTemplate;
@@ -57,7 +61,7 @@ public class SessionXMLRebuilder extends AbstractXnatTask {
      * {@inheritDoc}
      */
     @Override
-    protected void runTask() {
+    protected void runCycle() {
         try {
             final UserI user = _provider.get();
             if (user == null) {

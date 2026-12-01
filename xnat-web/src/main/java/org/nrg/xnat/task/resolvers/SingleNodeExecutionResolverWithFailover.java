@@ -27,8 +27,12 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * The Class SingleNodeExecutionResolverWithFailover.  
+ * The Class SingleNodeExecutionResolverWithFailover.
+ *
+ * @deprecated Execution resolvers decide where {@link org.nrg.framework.task.XnatTask} tasks run, and those are
+ * deprecated. Kept for plugins for now, and will be removed in a later release.
  */
+@Deprecated
 @Component
 @XnatTaskExecutionResolver(resolverId = "SingleNodeExecutionResolverWithFailover", description = "Single Node Execution Resolver With Failover")
 @Slf4j

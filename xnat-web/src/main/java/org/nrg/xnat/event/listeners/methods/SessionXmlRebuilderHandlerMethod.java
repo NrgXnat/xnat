@@ -54,12 +54,20 @@ public class SessionXmlRebuilderHandlerMethod extends AbstractScheduledXnatPrefe
 
     @NotNull
     protected AbstractXnatRunnable getTask() {
-        return new SessionXMLRebuilder(getUserProvider(), getNodeLockService(), getAppInfo(), getJmsTemplate(), getJdbcTemplate(), getSessionXmlRebuilderInterval(), Duration.ofMillis(getSessionXmlRebuilderRepeat()));
+        return new SessionXMLRebuilder(getUserProvider(), getNodeLockService(), getAppInfo(), getJmsTemplate(), getJdbcTemplate(), getSessionXmlRebuilderInterval(), getCycle());
     }
 
     @NotNull
     protected Trigger getTrigger() {
         return new PeriodicTrigger(getSessionXmlRebuilderRepeat());
+    }
+
+    /**
+     * The run-once cycle: the repeat interval, but at least the one millisecond a run-once lock needs. A repeat of 0
+     * runs the task again as soon as it finishes.
+     */
+    protected Duration getCycle() {
+        return Duration.ofMillis(Math.max(1, getSessionXmlRebuilderRepeat()));
     }
 
     /**

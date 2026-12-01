@@ -82,6 +82,15 @@ public class TriggerDirectArchiveRequestsTest {
     }
 
     @Test
+    public void completesThisNodesMergeWorkflowsWhenAnotherNodeHasTheCycle() {
+        when(nodeLockService.runOnce(anyString(), any(Duration.class), any(Runnable.class))).thenReturn(false);
+
+        task().run();
+
+        verify(directArchiveSessionService).completePendingMergeWorkflows();
+    }
+
+    @Test
     public void doesNotTryForTheLockUntilXnatIsInitialized() {
         when(appInfo.isInitialized()).thenReturn(false);
 

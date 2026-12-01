@@ -58,6 +58,19 @@ public class SessionXMLRebuilder extends AbstractRunOnceTask {
     }
 
     /**
+     * Checked before the run-once lock, so a node whose prearchive isn't ready can't take a cycle that a ready node
+     * would run.
+     */
+    @Override
+    protected void runTask() {
+        if (!PrearcDatabase.ready) {
+            log.info("The prearchive database is not ready, exiting.");
+            return;
+        }
+        super.runTask();
+    }
+
+    /**
      * {@inheritDoc}
      */
     @Override
@@ -66,11 +79,6 @@ public class SessionXMLRebuilder extends AbstractRunOnceTask {
             final UserI user = _provider.get();
             if (user == null) {
                 log.warn("The user for running the session XML rebuilder process was not found. Aborting for now.");
-                return;
-            }
-
-            if (!PrearcDatabase.ready) {
-                log.info("The prearchive database is not ready, exiting.");
                 return;
             }
 
@@ -101,9 +109,10 @@ public class SessionXMLRebuilder extends AbstractRunOnceTask {
                             log.debug("Prearchive session '{}' is {} minutes old", sessionData, diff);
 
                             if (diff >= _interval && !PrearcUtils.isSessionReceiving(triple)) {
-                                updatedSessionCount++;
-                                log.info("Update #{}: prearchive session {} is {} minutes old, greater than configured interval {}, creating JMS queue entry for {} to archive {}", updatedSessionCount, sessionData, diff, _interval, user.getUsername(), sessionData.getExternalUrl());
-                                PrearcUtils.queuePrearchiveOperation(new PrearchiveOperationRequest(user, Rebuild, sessionData, sessionDir));
+                                if (PrearcUtils.queuePrearchiveOperationIfUnchanged(new PrearchiveOperationRequest(user, Rebuild, sessionData, sessionDir))) {
+                                    updatedSessionCount++;
+                                    log.info("Update #{}: prearchive session {} is {} minutes old, greater than configured interval {}, creating JMS queue entry for {} to archive {}", updatedSessionCount, sessionData, diff, _interval, user.getUsername(), sessionData.getExternalUrl());
+                                }
                             } else if (diff >= (_interval * 10)) {
                                 log.error(String.format("Prearchive session locked for an abnormally large time within %s", PrearcUtils.getLockFolderForSession(triple)));
                             } else if (diff < _interval) {

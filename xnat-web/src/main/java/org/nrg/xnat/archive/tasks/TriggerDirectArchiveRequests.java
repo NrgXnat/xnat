@@ -22,6 +22,16 @@ public class TriggerDirectArchiveRequests extends AbstractRunOnceTask {
         this.directArchiveSessionService = directArchiveSessionService;
     }
 
+    /**
+     * Every node also completes its own pending merge workflows, outside the lock: they are tracked only on the node
+     * that did the merge.
+     */
+    @Override
+    protected void runTask() {
+        super.runTask();
+        directArchiveSessionService.completePendingMergeWorkflows();
+    }
+
     @Override
     protected void runCycle() {
         directArchiveSessionService.triggerArchive();

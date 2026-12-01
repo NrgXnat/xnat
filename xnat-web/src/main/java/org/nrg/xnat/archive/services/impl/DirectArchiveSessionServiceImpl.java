@@ -534,9 +534,6 @@ public class DirectArchiveSessionServiceImpl implements DirectArchiveSessionServ
                 }
             }
         }
-
-        // Complete any merge workflows whose timeout has expired with no new files arriving
-        completePendingMergeWorkflows();
     }
 
     @Override
@@ -1052,14 +1049,15 @@ public class DirectArchiveSessionServiceImpl implements DirectArchiveSessionServ
 
     /**
      * Check for merge workflows that should be completed because no new files have arrived
-     * within the timeout period. Called periodically from {@link #triggerArchive()}.
+     * within the timeout period. Called periodically on every node by the direct archive trigger.
      *
      * For each tracked experiment:
      * 1. Skip if the timeout hasn't elapsed since the last merge
      * 2. Skip if there's still a RECEIVING DirectArchiveSession for this study (files still arriving)
      * 3. Otherwise, find the open Merge workflow and set it to Complete
      */
-    private void completePendingMergeWorkflows() {
+    @Override
+    public synchronized void completePendingMergeWorkflows() {
         if (pendingMergeCompletions.isEmpty()) {
             return;
         }

@@ -46,8 +46,12 @@ public abstract class AbstractRunOnceTask extends AbstractXnatRunnable {
      */
     protected abstract void runCycle();
 
+    /**
+     * Tries for the run-once lock and runs {@link #runCycle()} if this node takes the cycle. Subclasses that override
+     * this must call it.
+     */
     @Override
-    protected final void runTask() {
+    protected void runTask() {
         if (isInitialized()) {
             _nodeLockService.runOnce(_lockName, _cycle, this::runCycle);
         }

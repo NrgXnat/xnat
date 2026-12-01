@@ -14,8 +14,6 @@ import org.springframework.jms.core.JmsTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
-
 @Component
 @Slf4j
 public class TriggerDirectArchiveRequestsHandlerMethod extends SessionXmlRebuilderHandlerMethod {
@@ -37,7 +35,7 @@ public class TriggerDirectArchiveRequestsHandlerMethod extends SessionXmlRebuild
     @NotNull
     protected TriggerDirectArchiveRequests getTask() {
         return new TriggerDirectArchiveRequests(directArchiveSessionService,
-                getNodeLockService(), getAppInfo(), getJdbcTemplate(), Duration.ofMillis(getSessionXmlRebuilderRepeat()));
+                getNodeLockService(), getAppInfo(), getJdbcTemplate(), getCycle());
     }
 
     private final DirectArchiveSessionService directArchiveSessionService;

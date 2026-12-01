@@ -104,7 +104,6 @@ public class EventServiceItemSaveAspectCreateTest {
             return true;
         });
         aspect.processItemSaveTrigger(joinPoint, item, user, mock(EventMetaI.class));
-        // The aspect saves again if anything it does around the save throws, so once means nothing did.
         verify(joinPoint).proceed();
         return mockingDetails(eventService).getInvocations().stream()
                                            .filter(invocation -> invocation.getMethod().getName().equals("triggerEvent"))

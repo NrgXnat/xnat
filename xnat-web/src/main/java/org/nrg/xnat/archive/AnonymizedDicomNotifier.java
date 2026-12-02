@@ -11,9 +11,11 @@ package org.nrg.xnat.archive;
 
 import lombok.extern.slf4j.Slf4j;
 import org.dcm4che3.data.Attributes;
+import org.dcm4che3.data.BulkData;
 import org.dcm4che3.data.Fragments;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.VR;
+import org.dcm4che3.util.TagUtils;
 import org.nrg.dicom.mizer.exceptions.MizerException;
 import org.nrg.dicom.mizer.objects.DicomObjectFactory;
 import org.nrg.dicom.mizer.objects.DicomObjectI;
@@ -100,9 +102,16 @@ final class AnonymizedDicomNotifier {
                             throw new IllegalStateException("originalTags() returned null");
                         }
                         for (final int tag : wanted) {
-                            tags.add(tag);
+                            // A private element's tag means whatever the creator that reserved its block in one
+                            // instance says it means: kept by tag, it would be read as another vendor's in the next.
+                            if (!TagUtils.isPrivateGroup(tag)) {
+                                tags.add(tag);
+                            }
                         }
                     } catch (Throwable e) {
+                        if (e instanceof InterruptedException) {
+                            Thread.currentThread().interrupt();
+                        }
                         // Whatever it is, as for a listener that fails when it is told: one written in another
                         // language can throw a checked exception here, and none of this may stop an import.
                         if (e instanceof VirtualMachineError && !(e instanceof StackOverflowError)) {
@@ -121,7 +130,7 @@ final class AnonymizedDicomNotifier {
      * Keeps the header as it was received. Called right after the read, before any archive processor: processors and
      * scripts change the importer's dataset in place.
      * <p>
-     * Only the top-level elements the listeners asked for are kept, and never a sequence or encapsulated pixel data.
+     * Only the top-level elements the listeners asked for are kept, and never a sequence, pixel data or other bulk data.
      * Copying a sequence copies every item in it, which for an enhanced multi-frame object is an item tree per frame,
      * for every instance received. The elements kept share their values with the dataset, so bulk data it references
      * is not duplicated either.
@@ -155,9 +164,11 @@ final class AnonymizedDicomNotifier {
     }
 
     private static void keep(final Attributes copy, final int tag, final VR vr, final Object value) {
-        // Not encapsulated pixel data either: its fragments are a list the copy would share with the dataset, and
-        // marking the copy read-only would close that list to the importer as well.
-        if (vr != VR.SQ && !(value instanceof Fragments)) {
+        // Not pixel data either, in any form. Encapsulated, its fragments are a list the copy would share with the
+        // dataset, and marking the copy read-only would close that list to the importer as well. Native, it is a
+        // reference into a spool file that is gone by the time a listener could follow it.
+        if (vr != VR.SQ && !(value instanceof Fragments) && !(value instanceof BulkData)
+            && tag != Tag.PixelData && tag != Tag.FloatPixelData && tag != Tag.DoubleFloatPixelData) {
             copy.setValue(tag, vr, value);
         }
     }

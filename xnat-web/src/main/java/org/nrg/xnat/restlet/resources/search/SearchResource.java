@@ -19,6 +19,7 @@ import org.nrg.xdat.display.HTMLLink;
 import org.nrg.xdat.display.HTMLLinkProperty;
 import org.nrg.xdat.display.SQLQueryField;
 import org.nrg.xdat.om.XdatCriteriaSet;
+import org.nrg.xdat.search.DisplayFieldAliasCache;
 import org.nrg.xdat.search.DisplaySearch;
 import org.nrg.xdat.security.XdatStoredSearch;
 import org.nrg.xdat.security.helpers.Permissions;
@@ -312,11 +313,9 @@ public class SearchResource extends SecureResource {
                             dfr.setValue(user.getID());
                         }
                     }
-                    if (dfr.getElementName().equalsIgnoreCase(search.getRootElement().getFullXMLName())) {
-                        id = dfr.getRowID().toLowerCase();
-                    } else {
-                        id = dfr.getElementSQLName().toLowerCase() + "_" + dfr.getRowID().toLowerCase();
-                    }
+                    // Key the column by the name the query gives it, so the key matches the result column even for a row
+                    // ID too long for PostgreSQL (see DisplayFieldAliasCache).
+                    id = DisplayFieldAliasCache.getAlias(dfr, search.getRootElement().getFullXMLName());
                     cp.put(id, new Hashtable<String, String>());
                     cp.get(id).put("element_name", dfr.getElementName());
                     try {

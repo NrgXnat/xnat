@@ -40,10 +40,10 @@ public interface AnonymizedDicomListener {
      * <p>
      * Only top-level elements can be asked for. A tag that names a sequence or encapsulated pixel data is left out,
      * and so is a tag the instance does not have. To read what is inside a sequence of the received instance, or its
-     * pixel data, use an archive processor: this interface does not offer them. A private element cannot usefully be
-     * asked for by tag, since its tag depends on the block the instance reserved for its creator: a listener that
-     * needs private elements asks for everything with {@link #wantsAllOriginalTags()}. The Specific Character Set and
-     * the Timezone Offset From UTC are kept whatever is asked for, so that what is kept reads as it arrived.
+     * pixel data, use an archive processor: this interface does not offer them. Private elements are not
+     * offered either: a private element's tag depends on the block the instance reserved for its creator, so it
+     * cannot be named ahead of the instance. The Specific Character Set and the Timezone Offset From UTC are kept
+     * whatever is asked for, so that what is kept reads as it arrived.
      * <p>
      * All the listeners of a server are given the same <b>original</b>, which holds what any of them asked for. So a
      * listener may find elements in it that it did not ask for, and must not take one's absence to mean anything.
@@ -60,22 +60,6 @@ public interface AnonymizedDicomListener {
     }
 
     /**
-     * Whether this listener wants every top-level element of the header as it was received, in place of the ones
-     * {@link #originalTags()} names. That costs a copy of all of them for every instance received, and hands every
-     * listener of the server the whole top-level header before any script has removed anything from it, so it is
-     * something a listener says outright here: no answer from {@link #originalTags()} means it. Sequences and
-     * encapsulated pixel data are left out all the same.
-     * <p>
-     * Asked when {@link #originalTags()} is, and under the same rules: if it throws, the importer logs it and takes
-     * the answer to be no.
-     *
-     * @return True to be given every top-level element. False unless overridden.
-     */
-    default boolean wantsAllOriginalTags() {
-        return false;
-    }
-
-    /**
      * Called once each time a received instance has been stored, after the site-wide script and any script sent with
      * the request have run on it and the file is in place. An instance sent again is stored again, and the listener is
      * called again. It is not called for an instance a script or an archive processor rejected, or one that failed to
@@ -89,8 +73,7 @@ public interface AnonymizedDicomListener {
      * Both objects are for reading header elements only. Either may be partial: when the importer expects no script
      * it reads no further than the elements its identifier needs to place the instance, which with the identifiers
      * XNAT provides include the Study and Series Instance UIDs. <b>original</b> holds only the top-level elements
-     * the listeners asked for with {@link #originalTags()} or {@link #wantsAllOriginalTags()}, and never a sequence or
-     * encapsulated pixel data.
+     * the listeners asked for with {@link #originalTags()}, and never a sequence or encapsulated pixel data.
      * <b>anonymized</b> is not narrowed in that way: it has every element that was read, with its sequences, and when it was
      * read back from the stored file it stops before the pixel data and has no bulk data elements. So an element
      * that is in <b>anonymized</b> and not in <b>original</b> was not necessarily added: it may not have been asked
@@ -116,8 +99,7 @@ public interface AnonymizedDicomListener {
      * </ul>
      *
      * @param original      The elements of the header as it was received, before any archive processor or script,
-     *                      that the listeners asked for with {@link #originalTags()} or
-     *                      {@link #wantsAllOriginalTags()}. Read-only.
+     *                      that the listeners asked for with {@link #originalTags()}. Read-only.
      * @param anonymized    The header as it was stored. When <b>scriptApplied</b> is false, the elements it shares
      *                      with <b>original</b> differ by what an archive processor changed and by the sender's AE
      *                      title, which the importer records in the file meta information. One difference from the

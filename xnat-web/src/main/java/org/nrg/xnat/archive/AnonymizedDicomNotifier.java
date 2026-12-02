@@ -75,15 +75,12 @@ final class AnonymizedDicomNotifier {
     }
 
     /**
-     * What the listeners of one import want kept of each received header: the tags any of them asked for, or every
-     * top-level element when one of them asked for that.
+     * What the listeners of one import want kept of each received header: the tags any of them asked for.
      */
     static final class OriginalTags {
-        private final boolean _all;
-        private final int[]   _tags;
+        private final int[] _tags;
 
-        private OriginalTags(final boolean all, final int[] tags) {
-            _all = all;
+        private OriginalTags(final int[] tags) {
             _tags = tags;
         }
 
@@ -95,15 +92,9 @@ final class AnonymizedDicomNotifier {
             // Always: without them the strings kept could not be decoded, nor the dates and times read, the way
             // they arrived.
             final Set<Integer> tags = new TreeSet<>(Arrays.asList(Tag.SpecificCharacterSet, Tag.TimezoneOffsetFromUTC));
-            boolean all = false;
             if (listeners != null) {
                 for (final AnonymizedDicomListener listener : listeners) {
                     try {
-                        // Asked for outright, never read into a missing answer: it is the costly one, and the one
-                        // that shows every listener the whole top-level header.
-                        if (listener.wantsAllOriginalTags()) {
-                            all = true;
-                        }
                         final int[] wanted = listener.originalTags();
                         if (wanted == null) {
                             throw new IllegalStateException("originalTags() returned null");
@@ -122,7 +113,7 @@ final class AnonymizedDicomNotifier {
                     }
                 }
             }
-            return new OriginalTags(all, tags.stream().mapToInt(Integer::intValue).toArray());
+            return new OriginalTags(tags.stream().mapToInt(Integer::intValue).toArray());
         }
     }
 
@@ -149,17 +140,10 @@ final class AnonymizedDicomNotifier {
             // read-back has to say which instance it was.
             _receivedAs = String.format("study %s, series %s, SOP instance %s", received.getString(Tag.StudyInstanceUID),
                                         received.getString(Tag.SeriesInstanceUID), received.getString(Tag.SOPInstanceUID));
-            final Attributes copy = new Attributes(received.bigEndian(), _originalTags._all ? received.size() : _originalTags._tags.length);
-            if (_originalTags._all) {
-                received.accept((attributes, tag, vr, value) -> {
-                    keep(copy, tag, vr, value);
-                    return true;
-                }, false);
-            } else {
-                for (final int tag : _originalTags._tags) {
-                    if (received.contains(tag)) {
-                        keep(copy, tag, received.getVR(tag), received.getValue(tag));
-                    }
+            final Attributes copy = new Attributes(received.bigEndian(), _originalTags._tags.length);
+            for (final int tag : _originalTags._tags) {
+                if (received.contains(tag)) {
+                    keep(copy, tag, received.getVR(tag), received.getValue(tag));
                 }
             }
             // A listener observes. Reading still works on a read-only dataset; a change fails in the listener.

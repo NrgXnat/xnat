@@ -338,6 +338,64 @@ public class AnonymizedDicomNotifierTest {
     }
 
     @Test
+    public void aHeaderThatCannotBeCopiedTellsNoListenerAndFailsNothing() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(recorder));
+        // No dataset at all: the copy throws.
+        notifier.keepOriginal(null);
+        notifier.readBack(new File(folder.getRoot(), "not-there.dcm"));
+        notifier.stored(readHeader(FIXTURE), false, session, parameters);
+
+        assertTrue(recorder.calls.isEmpty());
+    }
+
+    @Test
+    public void runningOutOfMemoryInAListenerIsNotHidden() throws Exception {
+        final AnonymizedDicomListener exhausted = (original, anonymized, scriptApplied, sessionData, params) -> {
+            throw new OutOfMemoryError("test");
+        };
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(exhausted));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+
+        assertThrows(OutOfMemoryError.class, () -> notifier.stored(dataset, false, session, parameters));
+    }
+
+    @Test
+    public void theOriginalDecodesTextInTheCharacterSetItArrivedIn() throws Exception {
+        final List<String> seen = new ArrayList<>();
+        final AnonymizedDicomListener listener = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(original.getAttributes().getString(Tag.PatientName));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(listener));
+        final Attributes dataset = readHeader(FIXTURE);
+        dataset.setString(Tag.SpecificCharacterSet, VR.CS, "ISO_IR 100");
+        // As it arrives off the wire: bytes, which only the character set says how to read.
+        dataset.setBytes(Tag.PatientName, VR.PN, "J\u00fcrgen".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(Collections.singletonList("J\u00fcrgen"), seen);
+    }
+
+    @Test
+    public void aStoredFileThatIsGzippedIsReadBack() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(recorder));
+        final File stored = new File(folder.getRoot(), "stored.dcm.gz");
+        try (java.io.OutputStream out = new java.util.zip.GZIPOutputStream(new java.io.FileOutputStream(stored))) {
+            java.nio.file.Files.copy(FIXTURE.toPath(), out);
+        }
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.readBack(stored);
+        notifier.stored(dataset, true, session, parameters);
+
+        assertEquals(1, recorder.calls.size());
+        assertEquals(receivedStudyUid, recorder.calls.get(0).anonymizedStudyUid);
+        assertNull(recorder.calls.get(0).anonymizedPixelData);
+    }
+
+    @Test
     public void withNoListenerNothingIsCopiedOrReadBack() throws Exception {
         final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.emptyList());
         // A dataset that cannot be copied and a file that cannot be read: either would throw if it were touched.

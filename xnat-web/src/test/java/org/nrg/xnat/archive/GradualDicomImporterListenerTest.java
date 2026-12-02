@@ -92,6 +92,8 @@ public class GradualDicomImporterListenerTest {
     private AnonUtils                       anonUtils;
     private Configuration                   siteScript;
     private File                            prearchive;
+    /** Run when the importer asks for the file's name, which it does with the received instance still open. */
+    private Runnable                        whileTheInstanceIsHeld = () -> { };
     private String                          receivedStudyUid;
     private String                          receivedSeriesUid;
     /** What the prearchive's session row says, whatever the request said. Null to take the request's word. */
@@ -180,6 +182,22 @@ public class GradualDicomImporterListenerTest {
         assertNotEquals(receivedStudyUid, stored.getString(Tag.StudyInstanceUID));
         assertEquals(stored.getString(Tag.StudyInstanceUID), call.anonymizedStudyUid);
         assertEquals(stored.getString(Tag.SeriesInstanceUID), call.anonymizedSeriesUid);
+    }
+
+    @Test
+    public void theListenersAreToldOnceTheImporterHasLetGoOfWhatItHeldForTheInstance() throws Exception {
+        doReturn(true).when(anonUtils).isSiteWideScriptEnabled();
+        final File scratch = new File(System.getProperty(ResumableDicomInputStream.SCRATCH_DIR_PROPERTY));
+        final List<Integer> spooledWhenTold = new ArrayList<>();
+        listeners.add((original, anonymized, scriptApplied, session, parameters) -> spooledWhenTold.add(spooled(scratch)));
+        // The namer is asked while the importer still holds the instance, which shows the read does spool.
+        final List<Integer> spooledWhileHeld = new ArrayList<>();
+        whileTheInstanceIsHeld = () -> spooledWhileHeld.add(spooled(scratch));
+
+        importer(new HashMap<>()).call();
+
+        assertEquals("the pixel data is spooled while the instance is imported", Collections.singletonList(1), spooledWhileHeld);
+        assertEquals("and gone by the time the listeners run", Collections.singletonList(0), spooledWhenTold);
     }
 
     @Test
@@ -396,8 +414,20 @@ public class GradualDicomImporterListenerTest {
 
         final GradualDicomImporter importer = new GradualDicomImporter(null, user, upload, parameters);
         importer.setIdentifier(identifier);
-        importer.setNamer(attributes -> "instance.dcm");
+        importer.setNamer(attributes -> {
+            whileTheInstanceIsHeld.run();
+            return "instance.dcm";
+        });
         return importer;
+    }
+
+    /** How many spool files there are under the scratch directory, which keeps them in a directory of its own. */
+    private static int spooled(final File scratch) {
+        try (Stream<Path> paths = Files.walk(scratch.toPath())) {
+            return (int) paths.filter(Files::isRegularFile).count();
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private File storedFile() throws IOException {

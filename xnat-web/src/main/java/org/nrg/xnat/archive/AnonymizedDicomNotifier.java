@@ -11,6 +11,7 @@ package org.nrg.xnat.archive;
 
 import lombok.extern.slf4j.Slf4j;
 import org.dcm4che3.data.Attributes;
+import org.dcm4che3.data.Fragments;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.VR;
 import org.nrg.dicom.mizer.exceptions.MizerException;
@@ -66,7 +67,7 @@ final class AnonymizedDicomNotifier {
      * Keeps the header as it was received. Called right after the read, before any archive processor: processors and
      * scripts change the importer's dataset in place.
      * <p>
-     * Only the top-level elements are kept, and sequences are left out. Copying a sequence copies every item in it,
+     * Only the top-level elements are kept, and sequences and encapsulated pixel data are left out. Copying a sequence copies every item in it,
      * which for an enhanced multi-frame object is an item tree per frame, for every instance received. The elements
      * kept share their values with the dataset, so bulk data it references is not duplicated either.
      * <p>
@@ -82,7 +83,9 @@ final class AnonymizedDicomNotifier {
         try {
             final Attributes copy = new Attributes(received.bigEndian(), received.size());
             received.accept((attributes, tag, vr, value) -> {
-                if (vr != VR.SQ) {
+                // Not encapsulated pixel data either: its fragments are a list the copy would share with the
+                // dataset, and marking the copy read-only would close that list to the importer as well.
+                if (vr != VR.SQ && !(value instanceof Fragments)) {
                     copy.setValue(tag, vr, value);
                 }
                 return true;
@@ -113,7 +116,7 @@ final class AnonymizedDicomNotifier {
         }
         try {
             _readBack = new DicomObjectFactory.MizerDicomObject(stored, Tag.PixelData);
-        } catch (MizerException | RuntimeException e) {
+        } catch (MizerException | RuntimeException | StackOverflowError e) {
             _readBackFailed = true;
             log.error("Unable to read back the header of {} after anonymizing it, so no listener is told about the instance received as study {}, series {}, SOP instance {}",
                       stored, _original.getString(Tag.StudyInstanceUID), _original.getString(Tag.SeriesInstanceUID), _original.getString(Tag.SOPInstanceUID), e);

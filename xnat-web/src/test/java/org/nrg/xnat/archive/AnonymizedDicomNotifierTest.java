@@ -1,6 +1,7 @@
 package org.nrg.xnat.archive;
 
 import org.dcm4che3.data.Attributes;
+import org.dcm4che3.data.Fragments;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.VR;
 import org.dcm4che3.io.DicomInputStream;
@@ -411,8 +412,10 @@ public class AnonymizedDicomNotifierTest {
         assertEquals(receivedSeriesUid, original.getString(Tag.SeriesInstanceUID));
         assertEquals(dataset.getString(Tag.SOPInstanceUID), original.getString(Tag.SOPInstanceUID));
         assertTrue("the fixture has a patient name to leave out", dataset.contains(Tag.PatientName));
-        assertFalse(original.contains(Tag.PatientName));
-        assertFalse(original.contains(Tag.PatientID));
+        for (final int tag : original.tags()) {
+            assertTrue("only the identifiers, and what says how to read them: " + Integer.toHexString(tag),
+                       Arrays.asList(Tag.SpecificCharacterSet, Tag.TimezoneOffsetFromUTC, Tag.StudyInstanceUID, Tag.SeriesInstanceUID, Tag.SOPInstanceUID).contains(tag));
+        }
     }
 
     @Test
@@ -445,8 +448,69 @@ public class AnonymizedDicomNotifierTest {
         notifier.keepOriginal(dataset);
         notifier.stored(dataset, false, session, parameters);
 
-        assertEquals(dataset.getString(Tag.PatientName), seen.get(0).getString(Tag.PatientName));
-        assertEquals(dataset.getString(Tag.Modality), seen.get(1).getString(Tag.Modality));
+        int expected = 0;
+        for (final int tag : dataset.tags()) {
+            if (dataset.getVR(tag) != VR.SQ) {
+                expected++;
+            }
+        }
+        assertEquals(2, seen.size());
+        for (final Attributes original : seen) {
+            assertEquals("every top-level element but the sequences", expected, original.size());
+            assertEquals(dataset.getString(Tag.PatientName), original.getString(Tag.PatientName));
+        }
+    }
+
+    @Test
+    public void aListenerThatAsksForNoElementIsStillTold() throws Exception {
+        final List<Integer> seen = new ArrayList<>();
+        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(original.getAttributes().contains(Tag.StudyInstanceUID) ? 1 : 0);
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wanting(new int[0], record)));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(Collections.singletonList(0), seen);
+    }
+
+    @Test
+    public void whateverAListenerThrowsWhenAskedWhatItWantsStopsNothing() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomListener failing = new AnonymizedDicomListener() {
+            @Override
+            public int[] originalTags() {
+                // Not a RuntimeException: an AssertionError here stands for anything, a checked exception included.
+                throw new AssertionError("not ready");
+            }
+
+            @Override
+            public void afterAnonymization(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
+                                           final SessionData sessionData, final Map<String, Object> params) {
+            }
+        };
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Arrays.asList(failing, recorder));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(1, recorder.calls.size());
+    }
+
+    @Test
+    public void encapsulatedPixelDataIsLeftOutEvenWhenEverythingIsAskedFor() throws Exception {
+        final List<Boolean> seen = new ArrayList<>();
+        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(original.getAttributes().contains(Tag.PixelData));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wanting(AnonymizedDicomListener.ALL_TOP_LEVEL, record)));
+        final Attributes dataset = readHeader(FIXTURE);
+        dataset.newFragments(Tag.PixelData, VR.OB, 2).add(new byte[]{1, 2});
+        notifier.keepOriginal(dataset);
+        // The importer's own list of fragments stays open to it.
+        ((Fragments) dataset.getValue(Tag.PixelData)).add(new byte[]{3, 4});
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(Collections.singletonList(false), seen);
     }
 
     @Test

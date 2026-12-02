@@ -20,6 +20,7 @@ import org.nrg.dicom.mizer.objects.DicomObjectI;
 import org.nrg.xnat.helpers.prearchive.SessionData;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
@@ -47,6 +48,7 @@ final class AnonymizedDicomNotifier {
     private final OriginalTags                  _originalTags;
 
     private DicomObjectI _original;
+    private String       _receivedAs;
     private DicomObjectI _readBack;
     private boolean      _readBackFailed;
 
@@ -90,8 +92,9 @@ final class AnonymizedDicomNotifier {
          * called for each instance, with what the others asked for.
          */
         static OriginalTags of(final Collection<? extends AnonymizedDicomListener> listeners) {
-            // Always: without it the strings kept could not be decoded the way they arrived.
-            final Set<Integer> tags = new TreeSet<>(Collections.singleton(Tag.SpecificCharacterSet));
+            // Always: without them the strings kept could not be decoded, nor the dates and times read, the way
+            // they arrived.
+            final Set<Integer> tags = new TreeSet<>(Arrays.asList(Tag.SpecificCharacterSet, Tag.TimezoneOffsetFromUTC));
             boolean all = false;
             if (listeners != null) {
                 for (final AnonymizedDicomListener listener : listeners) {
@@ -104,7 +107,12 @@ final class AnonymizedDicomNotifier {
                                 tags.add(tag);
                             }
                         }
-                    } catch (RuntimeException | LinkageError | StackOverflowError e) {
+                    } catch (Throwable e) {
+                        // Whatever it is, as for a listener that fails when it is told: one written in another
+                        // language can throw a checked exception here, and none of this may stop an import.
+                        if (e instanceof VirtualMachineError && !(e instanceof StackOverflowError)) {
+                            throw (VirtualMachineError) e;
+                        }
                         log.error("The listener {} could not say which elements of a received header it wants, so none is kept on its account",
                                   listener.getClass().getName(), e);
                     }
@@ -133,7 +141,11 @@ final class AnonymizedDicomNotifier {
             return;
         }
         try {
-            final Attributes copy = new Attributes(received.bigEndian(), received.size());
+            // Named here, not read from the copy: the listeners may not have asked for them, and the log of a failed
+            // read-back has to say which instance it was.
+            _receivedAs = String.format("study %s, series %s, SOP instance %s", received.getString(Tag.StudyInstanceUID),
+                                        received.getString(Tag.SeriesInstanceUID), received.getString(Tag.SOPInstanceUID));
+            final Attributes copy = new Attributes(received.bigEndian(), _originalTags._all ? received.size() : _originalTags._tags.length);
             if (_originalTags._all) {
                 received.accept((attributes, tag, vr, value) -> {
                     keep(copy, tag, vr, value);
@@ -182,8 +194,8 @@ final class AnonymizedDicomNotifier {
             _readBack = new DicomObjectFactory.MizerDicomObject(stored, Tag.PixelData);
         } catch (MizerException | RuntimeException | StackOverflowError e) {
             _readBackFailed = true;
-            log.error("Unable to read back the header of {} after anonymizing it, so no listener is told about the instance received as study {}, series {}, SOP instance {}",
-                      stored, _original.getString(Tag.StudyInstanceUID), _original.getString(Tag.SeriesInstanceUID), _original.getString(Tag.SOPInstanceUID), e);
+            log.error("Unable to read back the header of {} after anonymizing it, so no listener is told about the instance received as {}",
+                      stored, _receivedAs, e);
         }
     }
 

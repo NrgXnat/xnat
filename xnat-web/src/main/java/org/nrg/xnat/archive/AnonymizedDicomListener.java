@@ -46,14 +46,19 @@ public interface AnonymizedDicomListener {
      * <p>
      * Only top-level elements can be asked for. A tag that names a sequence or encapsulated pixel data is left out,
      * and so is a tag the instance does not have. To read what is inside a sequence of the received instance, or its
-     * pixel data, use an archive processor: this interface does not offer them.
+     * pixel data, use an archive processor: this interface does not offer them. A private element cannot usefully be
+     * asked for by tag, since its tag depends on the block the instance reserved for its creator: a listener that
+     * needs private elements asks for {@link #ALL_TOP_LEVEL}. The Specific Character Set and the Timezone Offset From
+     * UTC are kept whatever is asked for, so that what is kept reads as it arrived.
      * <p>
      * All the listeners of a server are given the same <b>original</b>, which holds what any of them asked for. So a
      * listener may find elements in it that it did not ask for, and must not take one's absence to mean anything. If
      * one listener returns {@link #ALL_TOP_LEVEL}, every listener is given every top-level element.
      * <p>
-     * This is asked once for an import, not once for an instance, so the answer must not depend on the instance. If
-     * it throws, the importer logs it and keeps nothing on this listener's account; the listener is still called.
+     * This is not asked with an instance in hand, so the answer must not depend on one. It is asked once for an
+     * import where the importer's caller shares one scope across the import, as the DICOM receiver, the DICOM archive
+     * upload and the inbox do, and otherwise once for each instance. If it throws, the importer logs it and keeps
+     * nothing on this listener's account; the listener is still called.
      *
      * @return The tags wanted, or {@link #ALL_TOP_LEVEL}.
      */

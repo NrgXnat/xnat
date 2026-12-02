@@ -225,7 +225,7 @@ public class AnonymizedDicomNotifierTest {
             seen.add(original.getAttributes().getString(Tag.StudyInstanceUID));
             seen.add(anonymized.getAttributes().getNestedDataset(Tag.ReferencedStudySequence).getString(Tag.ReferencedSOPInstanceUID));
         };
-        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wanting(AnonymizedDicomListener.ALL_TOP_LEVEL, listener)));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wantingEverything(listener)));
         final Attributes dataset = readHeader(FIXTURE);
         final Attributes item = new Attributes();
         item.setString(Tag.ReferencedSOPInstanceUID, VR.UI, "1.2.3");
@@ -243,7 +243,7 @@ public class AnonymizedDicomNotifierTest {
         final List<String> seen = new ArrayList<>();
         final AnonymizedDicomListener listener = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(original.getAttributes().getString("ACME", 0x00190010));
-        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wanting(AnonymizedDicomListener.ALL_TOP_LEVEL, listener)));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wantingEverything(listener)));
         final Attributes dataset = readHeader(FIXTURE);
         dataset.setString("ACME", 0x00190010, VR.LO, "kept");
         notifier.keepOriginal(dataset);
@@ -443,7 +443,7 @@ public class AnonymizedDicomNotifierTest {
         final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(new Attributes(original.getAttributes()));
         final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Arrays.asList(
-                record, wanting(AnonymizedDicomListener.ALL_TOP_LEVEL, record)));
+                record, wantingEverything(record)));
         final Attributes dataset = readHeader(FIXTURE);
         notifier.keepOriginal(dataset);
         notifier.stored(dataset, false, session, parameters);
@@ -459,6 +459,22 @@ public class AnonymizedDicomNotifierTest {
             assertEquals("every top-level element but the sequences", expected, original.size());
             assertEquals(dataset.getString(Tag.PatientName), original.getString(Tag.PatientName));
         }
+    }
+
+    @Test
+    public void aListenerThatAnswersNullIsNotTakenToWantEverything() throws Exception {
+        final List<Attributes> seen = new ArrayList<>();
+        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(new Attributes(original.getAttributes()));
+        // As a mock of the interface answers, or a listener whose field was never set.
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Arrays.asList(wanting(null, record), record));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals("both are still told", 2, seen.size());
+        assertFalse("and neither is given what nobody asked for", seen.get(0).contains(Tag.PatientName));
+        assertEquals("the other's identifiers are kept", receivedStudyUid, seen.get(0).getString(Tag.StudyInstanceUID));
     }
 
     @Test
@@ -502,7 +518,7 @@ public class AnonymizedDicomNotifierTest {
         final List<Boolean> seen = new ArrayList<>();
         final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(original.getAttributes().contains(Tag.PixelData));
-        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wanting(AnonymizedDicomListener.ALL_TOP_LEVEL, record)));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wantingEverything(record)));
         final Attributes dataset = readHeader(FIXTURE);
         dataset.newFragments(Tag.PixelData, VR.OB, 2).add(new byte[]{1, 2});
         notifier.keepOriginal(dataset);
@@ -602,6 +618,22 @@ public class AnonymizedDicomNotifierTest {
         boolean             scriptApplied;
         SessionData         session;
         Map<String, Object> parameters;
+    }
+
+    /** A listener that asks for every top-level element of the received header, and otherwise does what another does. */
+    private static AnonymizedDicomListener wantingEverything(final AnonymizedDicomListener delegate) {
+        return new AnonymizedDicomListener() {
+            @Override
+            public boolean wantsAllOriginalTags() {
+                return true;
+            }
+
+            @Override
+            public void afterAnonymization(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
+                                           final SessionData sessionData, final Map<String, Object> params) throws Exception {
+                delegate.afterAnonymization(original, anonymized, scriptApplied, sessionData, params);
+            }
+        };
     }
 
     /** A listener that asks for the given elements of the received header, and otherwise does what another does. */

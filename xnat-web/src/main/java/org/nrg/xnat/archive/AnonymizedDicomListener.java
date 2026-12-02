@@ -34,12 +34,6 @@ import java.util.Map;
  */
 public interface AnonymizedDicomListener {
     /**
-     * What {@link #originalTags()} returns for a listener that wants every top-level element of the header as it was
-     * received.
-     */
-    int[] ALL_TOP_LEVEL = null;
-
-    /**
      * The elements of the header as it was received that this listener wants in <b>original</b>. The importer keeps
      * only what its listeners ask for, because it keeps it for every instance it receives: by default the three
      * identifiers that say which instance this is.
@@ -48,22 +42,37 @@ public interface AnonymizedDicomListener {
      * and so is a tag the instance does not have. To read what is inside a sequence of the received instance, or its
      * pixel data, use an archive processor: this interface does not offer them. A private element cannot usefully be
      * asked for by tag, since its tag depends on the block the instance reserved for its creator: a listener that
-     * needs private elements asks for {@link #ALL_TOP_LEVEL}. The Specific Character Set and the Timezone Offset From
-     * UTC are kept whatever is asked for, so that what is kept reads as it arrived.
+     * needs private elements asks for everything with {@link #wantsAllOriginalTags()}. The Specific Character Set and
+     * the Timezone Offset From UTC are kept whatever is asked for, so that what is kept reads as it arrived.
      * <p>
      * All the listeners of a server are given the same <b>original</b>, which holds what any of them asked for. So a
-     * listener may find elements in it that it did not ask for, and must not take one's absence to mean anything. If
-     * one listener returns {@link #ALL_TOP_LEVEL}, every listener is given every top-level element.
+     * listener may find elements in it that it did not ask for, and must not take one's absence to mean anything.
      * <p>
      * This is not asked with an instance in hand, so the answer must not depend on one. It is asked once for an
      * import where the importer's caller shares one scope across the import, as the DICOM receiver, the DICOM archive
-     * upload and the inbox do, and otherwise once for each instance. If it throws, the importer logs it and keeps
-     * nothing on this listener's account; the listener is still called.
+     * upload and the inbox do, and otherwise once for each instance. If it throws or returns null, the importer logs
+     * it and keeps nothing on this listener's account; the listener is still called. An empty array asks for nothing.
      *
-     * @return The tags wanted, or {@link #ALL_TOP_LEVEL}.
+     * @return The tags wanted. Never null.
      */
     default int[] originalTags() {
         return new int[]{Tag.StudyInstanceUID, Tag.SeriesInstanceUID, Tag.SOPInstanceUID};
+    }
+
+    /**
+     * Whether this listener wants every top-level element of the header as it was received, in place of the ones
+     * {@link #originalTags()} names. That costs a copy of all of them for every instance received, and hands every
+     * listener of the server the whole top-level header before any script has removed anything from it, so it is
+     * something a listener says outright here: no answer from {@link #originalTags()} means it. Sequences and
+     * encapsulated pixel data are left out all the same.
+     * <p>
+     * Asked when {@link #originalTags()} is, and under the same rules: if it throws, the importer logs it and takes
+     * the answer to be no.
+     *
+     * @return True to be given every top-level element. False unless overridden.
+     */
+    default boolean wantsAllOriginalTags() {
+        return false;
     }
 
     /**
@@ -80,7 +89,8 @@ public interface AnonymizedDicomListener {
      * Both objects are for reading header elements only. Either may be partial: when the importer expects no script
      * it reads no further than the elements its identifier needs to place the instance, which with the identifiers
      * XNAT provides include the Study and Series Instance UIDs. <b>original</b> holds only the top-level elements
-     * the listeners asked for with {@link #originalTags()}, and never a sequence or encapsulated pixel data.
+     * the listeners asked for with {@link #originalTags()} or {@link #wantsAllOriginalTags()}, and never a sequence or
+     * encapsulated pixel data.
      * <b>anonymized</b> is not narrowed in that way: it has every element that was read, with its sequences, and when it was
      * read back from the stored file it stops before the pixel data and has no bulk data elements. So an element
      * that is in <b>anonymized</b> and not in <b>original</b> was not necessarily added: it may not have been asked
@@ -106,7 +116,8 @@ public interface AnonymizedDicomListener {
      * </ul>
      *
      * @param original      The elements of the header as it was received, before any archive processor or script,
-     *                      that the listeners asked for with {@link #originalTags()}. Read-only.
+     *                      that the listeners asked for with {@link #originalTags()} or
+     *                      {@link #wantsAllOriginalTags()}. Read-only.
      * @param anonymized    The header as it was stored. When <b>scriptApplied</b> is false, the elements it shares
      *                      with <b>original</b> differ by what an archive processor changed and by the sender's AE
      *                      title, which the importer records in the file meta information. One difference from the

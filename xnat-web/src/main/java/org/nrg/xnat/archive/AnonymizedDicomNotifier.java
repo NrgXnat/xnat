@@ -99,13 +99,17 @@ final class AnonymizedDicomNotifier {
             if (listeners != null) {
                 for (final AnonymizedDicomListener listener : listeners) {
                     try {
-                        final int[] wanted = listener.originalTags();
-                        if (wanted == AnonymizedDicomListener.ALL_TOP_LEVEL) {
+                        // Asked for outright, never read into a missing answer: it is the costly one, and the one
+                        // that shows every listener the whole top-level header.
+                        if (listener.wantsAllOriginalTags()) {
                             all = true;
-                        } else {
-                            for (final int tag : wanted) {
-                                tags.add(tag);
-                            }
+                        }
+                        final int[] wanted = listener.originalTags();
+                        if (wanted == null) {
+                            throw new IllegalStateException("originalTags() returned null");
+                        }
+                        for (final int tag : wanted) {
+                            tags.add(tag);
                         }
                     } catch (Throwable e) {
                         // Whatever it is, as for a listener that fails when it is told: one written in another

@@ -25,8 +25,9 @@ import java.util.Map;
  * What it covers is the scripts that run as an instance is received: the site-wide script and a script sent with the
  * request. A project's own anonymization script runs later, when the session is archived, renamed or moved, and may
  * change the identifiers again; no listener is told of that. Only {@link GradualDicomImporter} calls listeners, which
- * is every instance received over DICOM, from the inbox, or from an uploaded DICOM archive, and whatever a plugin
- * imports through that importer. An upload of a whole session through the session importer does not.
+ * is every instance received over DICOM, from the inbox, or from an uploaded DICOM archive, and whatever else is
+ * imported through that importer: an upload that names it as the import handler, or a plugin that uses it. An upload
+ * of a whole session through the session importer does not.
  * <p>
  * One bean is called from every thread that is receiving, at the same time, so an implementation must be thread-safe.
  */
@@ -46,27 +47,37 @@ public interface AnonymizedDicomListener {
      * it reads no further than the elements its identifier needs to place the instance, which with the identifiers
      * XNAT provides include the Study and Series Instance UIDs. <b>original</b> holds the top-level elements only:
      * sequences and encapsulated pixel data are left out of it. <b>anonymized</b> has its sequences, and when it was
-     * read back from the stored file it stops before the pixel data and has no bulk data elements. So an element in one
-     * and not in the other is not a change: compare the elements both hold. Bulk data such as pixel data is not loaded, and must not be read through these
-     * objects: by the time of the call the importer has released what it refers to. Neither object may be kept after
-     * the call returns.
+     * read back from the stored file it stops before the pixel data and has no bulk data elements. So a sequence, a
+     * bulk data element, or an element past the end of a partial header may be in one and not in the other without
+     * having been added or removed. Any other element that is in <b>original</b> and not in <b>anonymized</b> was
+     * removed by a script or a processor.
+     * <p>
+     * Bulk data such as pixel data is not loaded, and must not be read through these objects: by the time of the call
+     * the importer has released what it refers to. Neither object may be kept after the call returns.
      * <p>
      * The call is made on the thread that received the instance, so a slow listener slows the import. Anything a
      * listener throws is logged and otherwise ignored: the instance is already stored.
      * <p>
-     * A stored instance goes unreported in three cases, and the importer logs each:
+     * A stored instance goes unreported in these cases. The importer logs each of them but the last:
      * <ul>
      * <li>When a script had to be applied to the file after it was written, the stored header is read back from the
      * file. If that read fails there is nothing to report, and the error logged names the instance.</li>
      * <li>If the received header cannot be copied, no listener is told about the instance.</li>
-     * <li>If the thread is interrupted while a listener runs, the listeners after that one are not called.</li>
+     * <li>If the listener beans cannot be looked up, such as when one of them cannot be created, no listener is told
+     * about any instance of that import.</li>
+     * <li>If a listener throws {@link InterruptedException}, the listeners after it are not called.</li>
+     * <li>If a listener fails with an error of the JVM itself, such as {@link OutOfMemoryError}, the listeners after
+     * it are not called and the error goes on to the importer's caller.</li>
      * </ul>
      *
      * @param original      The top-level elements of the header as it was received, before any archive processor or
      *                      script, without its sequences or encapsulated pixel data. Read-only.
      * @param anonymized    The header as it was stored. When <b>scriptApplied</b> is false, the elements it shares
      *                      with <b>original</b> differ by what an archive processor changed and by the sender's AE
-     *                      title, which the importer records in the file meta information.
+     *                      title, which the importer records in the file meta information. One difference from the
+     *                      file: when the site compresses large instances as they are stored, the file's transfer
+     *                      syntax may be the compressed one while this header, unless it was read back from the file,
+     *                      still names the one the instance was written in.
      * @param scriptApplied Whether at least one anonymization script ran on the instance.
      * @param session       The prearchive or direct-archive session the instance was stored in. Not to be changed.
      * @param parameters    The parameters of the import request. Read-only.

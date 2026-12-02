@@ -224,7 +224,7 @@ public class AnonymizedDicomNotifierTest {
             seen.add(original.getAttributes().getString(Tag.StudyInstanceUID));
             seen.add(anonymized.getAttributes().getNestedDataset(Tag.ReferencedStudySequence).getString(Tag.ReferencedSOPInstanceUID));
         };
-        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(listener));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wanting(AnonymizedDicomListener.ALL_TOP_LEVEL, listener)));
         final Attributes dataset = readHeader(FIXTURE);
         final Attributes item = new Attributes();
         item.setString(Tag.ReferencedSOPInstanceUID, VR.UI, "1.2.3");
@@ -242,7 +242,7 @@ public class AnonymizedDicomNotifierTest {
         final List<String> seen = new ArrayList<>();
         final AnonymizedDicomListener listener = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(original.getAttributes().getString("ACME", 0x00190010));
-        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(listener));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wanting(AnonymizedDicomListener.ALL_TOP_LEVEL, listener)));
         final Attributes dataset = readHeader(FIXTURE);
         dataset.setString("ACME", 0x00190010, VR.LO, "kept");
         notifier.keepOriginal(dataset);
@@ -366,7 +366,8 @@ public class AnonymizedDicomNotifierTest {
         final List<String> seen = new ArrayList<>();
         final AnonymizedDicomListener listener = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(original.getAttributes().getString(Tag.PatientName));
-        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(listener));
+        // The listener asks for the name only: the character set that says how to read it comes with it.
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wanting(new int[]{Tag.PatientName}, listener)));
         final Attributes dataset = readHeader(FIXTURE);
         dataset.setString(Tag.SpecificCharacterSet, VR.CS, "ISO_IR 100");
         // As it arrives off the wire: bytes, which only the character set says how to read.
@@ -393,6 +394,103 @@ public class AnonymizedDicomNotifierTest {
         assertEquals(1, recorder.calls.size());
         assertEquals(receivedStudyUid, recorder.calls.get(0).anonymizedStudyUid);
         assertNull(recorder.calls.get(0).anonymizedPixelData);
+    }
+
+    @Test
+    public void aListenerThatAsksForNothingInParticularIsGivenTheIdentifiersOnly() throws Exception {
+        final List<Attributes> seen = new ArrayList<>();
+        final AnonymizedDicomListener listener = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(new Attributes(original.getAttributes()));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(listener));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        final Attributes original = seen.get(0);
+        assertEquals(receivedStudyUid, original.getString(Tag.StudyInstanceUID));
+        assertEquals(receivedSeriesUid, original.getString(Tag.SeriesInstanceUID));
+        assertEquals(dataset.getString(Tag.SOPInstanceUID), original.getString(Tag.SOPInstanceUID));
+        assertTrue("the fixture has a patient name to leave out", dataset.contains(Tag.PatientName));
+        assertFalse(original.contains(Tag.PatientName));
+        assertFalse(original.contains(Tag.PatientID));
+    }
+
+    @Test
+    public void everyListenerIsGivenWhatAnyOfThemAskedFor() throws Exception {
+        final List<Attributes> seen = new ArrayList<>();
+        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(new Attributes(original.getAttributes()));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Arrays.asList(
+                wanting(new int[]{Tag.PatientName}, record), wanting(new int[]{Tag.Modality}, record)));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(2, seen.size());
+        for (final Attributes original : seen) {
+            assertEquals(dataset.getString(Tag.PatientName), original.getString(Tag.PatientName));
+            assertEquals(dataset.getString(Tag.Modality), original.getString(Tag.Modality));
+            assertFalse("nobody asked for it", original.contains(Tag.StudyInstanceUID));
+        }
+    }
+
+    @Test
+    public void oneListenerAskingForEverythingGivesEverythingToAll() throws Exception {
+        final List<Attributes> seen = new ArrayList<>();
+        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(new Attributes(original.getAttributes()));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Arrays.asList(
+                record, wanting(AnonymizedDicomListener.ALL_TOP_LEVEL, record)));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(dataset.getString(Tag.PatientName), seen.get(0).getString(Tag.PatientName));
+        assertEquals(dataset.getString(Tag.Modality), seen.get(1).getString(Tag.Modality));
+    }
+
+    @Test
+    public void aSequenceThatIsAskedForIsStillLeftOut() throws Exception {
+        final List<Attributes> seen = new ArrayList<>();
+        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(new Attributes(original.getAttributes()));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(
+                wanting(new int[]{Tag.ReferencedStudySequence, Tag.StudyInstanceUID, Tag.ContentCreatorName}, record)));
+        final Attributes dataset = readHeader(FIXTURE);
+        dataset.newSequence(Tag.ReferencedStudySequence, 1).add(new Attributes());
+        assertFalse("the fixture lacks one of the tags asked for", dataset.contains(Tag.ContentCreatorName));
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertFalse(seen.get(0).contains(Tag.ReferencedStudySequence));
+        assertFalse(seen.get(0).contains(Tag.ContentCreatorName));
+        assertEquals(receivedStudyUid, seen.get(0).getString(Tag.StudyInstanceUID));
+    }
+
+    @Test
+    public void aListenerThatCannotSayWhatItWantsIsStillToldWithWhatTheOthersAskedFor() throws Exception {
+        final Recorder recorder = new Recorder();
+        final List<Boolean> toldTheFailing = new ArrayList<>();
+        final AnonymizedDicomListener failing = new AnonymizedDicomListener() {
+            @Override
+            public int[] originalTags() {
+                throw new IllegalStateException("not ready");
+            }
+
+            @Override
+            public void afterAnonymization(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
+                                           final SessionData sessionData, final Map<String, Object> params) {
+                toldTheFailing.add(original.getAttributes().contains(Tag.StudyInstanceUID));
+            }
+        };
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Arrays.asList(failing, recorder));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(Collections.singletonList(true), toldTheFailing);
+        assertEquals(1, recorder.calls.size());
+        assertEquals(receivedStudyUid, recorder.calls.get(0).originalStudyUid);
     }
 
     @Test
@@ -440,6 +538,22 @@ public class AnonymizedDicomNotifierTest {
         boolean             scriptApplied;
         SessionData         session;
         Map<String, Object> parameters;
+    }
+
+    /** A listener that asks for the given elements of the received header, and otherwise does what another does. */
+    private static AnonymizedDicomListener wanting(final int[] tags, final AnonymizedDicomListener delegate) {
+        return new AnonymizedDicomListener() {
+            @Override
+            public int[] originalTags() {
+                return tags;
+            }
+
+            @Override
+            public void afterAnonymization(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
+                                           final SessionData sessionData, final Map<String, Object> params) throws Exception {
+                delegate.afterAnonymization(original, anonymized, scriptApplied, sessionData, params);
+            }
+        };
     }
 
     private static final class Recorder implements AnonymizedDicomListener {

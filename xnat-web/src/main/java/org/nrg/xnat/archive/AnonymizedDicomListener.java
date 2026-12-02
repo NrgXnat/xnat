@@ -9,6 +9,7 @@
 
 package org.nrg.xnat.archive;
 
+import org.dcm4che3.data.Tag;
 import org.nrg.dicom.mizer.objects.DicomObjectI;
 import org.nrg.xnat.helpers.prearchive.SessionData;
 
@@ -33,6 +34,34 @@ import java.util.Map;
  */
 public interface AnonymizedDicomListener {
     /**
+     * What {@link #originalTags()} returns for a listener that wants every top-level element of the header as it was
+     * received.
+     */
+    int[] ALL_TOP_LEVEL = null;
+
+    /**
+     * The elements of the header as it was received that this listener wants in <b>original</b>. The importer keeps
+     * only what its listeners ask for, because it keeps it for every instance it receives: by default the three
+     * identifiers that say which instance this is.
+     * <p>
+     * Only top-level elements can be asked for. A tag that names a sequence or encapsulated pixel data is left out,
+     * and so is a tag the instance does not have. To read what is inside a sequence of the received instance, or its
+     * pixel data, use an archive processor: this interface does not offer them.
+     * <p>
+     * All the listeners of a server are given the same <b>original</b>, which holds what any of them asked for. So a
+     * listener may find elements in it that it did not ask for, and must not take one's absence to mean anything. If
+     * one listener returns {@link #ALL_TOP_LEVEL}, every listener is given every top-level element.
+     * <p>
+     * This is asked once for an import, not once for an instance, so the answer must not depend on the instance. If
+     * it throws, the importer logs it and keeps nothing on this listener's account; the listener is still called.
+     *
+     * @return The tags wanted, or {@link #ALL_TOP_LEVEL}.
+     */
+    default int[] originalTags() {
+        return new int[]{Tag.StudyInstanceUID, Tag.SeriesInstanceUID, Tag.SOPInstanceUID};
+    }
+
+    /**
      * Called once each time a received instance has been stored, after the site-wide script and any script sent with
      * the request have run on it and the file is in place. An instance sent again is stored again, and the listener is
      * called again. It is not called for an instance a script or an archive processor rejected, or one that failed to
@@ -45,12 +74,13 @@ public interface AnonymizedDicomListener {
      * <p>
      * Both objects are for reading header elements only. Either may be partial: when the importer expects no script
      * it reads no further than the elements its identifier needs to place the instance, which with the identifiers
-     * XNAT provides include the Study and Series Instance UIDs. <b>original</b> holds the top-level elements only:
-     * sequences and encapsulated pixel data are left out of it. <b>anonymized</b> has its sequences, and when it was
-     * read back from the stored file it stops before the pixel data and has no bulk data elements. So a sequence, a
-     * bulk data element, or an element past the end of a partial header may be in one and not in the other without
-     * having been added or removed. Any other element that is in <b>original</b> and not in <b>anonymized</b> was
-     * removed by a script or a processor.
+     * XNAT provides include the Study and Series Instance UIDs. <b>original</b> holds only the top-level elements
+     * the listeners asked for with {@link #originalTags()}, and never a sequence or encapsulated pixel data.
+     * <b>anonymized</b> is not narrowed in that way: it has every element that was read, with its sequences, and when it was
+     * read back from the stored file it stops before the pixel data and has no bulk data elements. So an element
+     * that is in <b>anonymized</b> and not in <b>original</b> was not necessarily added: it may not have been asked
+     * for, or be a sequence. An element that is in <b>original</b> and not in <b>anonymized</b> was removed by a
+     * script or a processor, unless it is a bulk data element or lies past the end of a partial header.
      * <p>
      * Bulk data such as pixel data is not loaded, and must not be read through these objects: by the time of the call
      * the importer has released what it refers to. Neither object may be kept after the call returns.
@@ -70,8 +100,8 @@ public interface AnonymizedDicomListener {
      * it are not called and the error goes on to the importer's caller.</li>
      * </ul>
      *
-     * @param original      The top-level elements of the header as it was received, before any archive processor or
-     *                      script, without its sequences or encapsulated pixel data. Read-only.
+     * @param original      The elements of the header as it was received, before any archive processor or script,
+     *                      that the listeners asked for with {@link #originalTags()}. Read-only.
      * @param anonymized    The header as it was stored. When <b>scriptApplied</b> is false, the elements it shares
      *                      with <b>original</b> differ by what an archive processor changed and by the sender's AE
      *                      title, which the importer records in the file meta information. One difference from the

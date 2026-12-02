@@ -9,6 +9,8 @@
 
 package org.nrg.xdat.turbine.modules.actions;
 
+import org.apache.turbine.util.RunData;
+import org.apache.turbine.util.parser.ParameterParser;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -30,7 +32,8 @@ import static org.mockito.Mockito.when;
  * Tests {@link SecureAction#isCsrfTokenOk(javax.servlet.http.HttpServletRequest, boolean)} for requests from a browser
  * user agent: a request authenticated by a bearer token with no HTTP session skips the check unless it is a write that
  * carries an Origin header or a Sec-Fetch-Site header other than "none", and every request with a session or without a
- * bearer header is checked as before.
+ * bearer header is checked as before. Strict callers, and Turbine actions through
+ * {@link SecureAction#isCsrfTokenOk(RunData)}, get the same exemption.
  */
 public class SecureActionCsrfTest {
     private static final String BROWSER    = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
@@ -143,6 +146,29 @@ public class SecureActionCsrfTest {
     }
 
     @Test
+    public void strictCallersGetTheSameBearerExemption() throws InvalidCsrfException {
+        final MockHttpServletRequest read = browserRequest("GET", "Bearer abc.def.ghi");
+        assertThat(SecureAction.isCsrfTokenOk(read, true)).isTrue();
+        assertThat(read.getSession(false)).isNull();
+
+        final MockHttpServletRequest browserWrite = browserRequest("POST", "Bearer abc.def.ghi");
+        browserWrite.addHeader("Origin", "https://attacker.example");
+        assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(browserWrite, true)).isInstanceOf(InvalidCsrfException.class);
+
+        final MockHttpServletRequest withSession = withSession(browserRequest("POST", "Bearer abc.def.ghi"));
+        assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(withSession, true)).isInstanceOf(InvalidCsrfException.class);
+    }
+
+    @Test
+    public void turbineRequestWithASessionIsCheckedAgainstItsToken() throws InvalidCsrfException {
+        // Turbine creates a session before it runs an action, so a bearer request through Turbine has one
+        final MockHttpServletRequest request = withSession(browserRequest("POST", "Bearer abc.def.ghi"));
+        assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(runData(request, null))).isInstanceOf(InvalidCsrfException.class);
+        assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(runData(request, "another-token"))).isInstanceOf(InvalidCsrfException.class);
+        assertThat(SecureAction.isCsrfTokenOk(runData(request, CSRF_TOKEN))).isTrue();
+    }
+
+    @Test
     public void disabledCsrfPassesEveryRequest() throws InvalidCsrfException {
         when(_siteConfig.getEnableCsrfToken()).thenReturn(false);
         assertThat(SecureAction.isCsrfTokenOk(withSession(browserRequest("POST", null)), false)).isTrue();
@@ -156,6 +182,15 @@ public class SecureActionCsrfTest {
             request.addHeader("Authorization", authorization);
         }
         return request;
+    }
+
+    private static RunData runData(final MockHttpServletRequest request, final String token) {
+        final ParameterParser parameters = mock(ParameterParser.class);
+        when(parameters.get("XNAT_CSRF")).thenReturn(token);
+        final RunData data = mock(RunData.class);
+        when(data.getRequest()).thenReturn(request);
+        when(data.getParameters()).thenReturn(parameters);
+        return data;
     }
 
     private static MockHttpServletRequest withSession(final MockHttpServletRequest request) {

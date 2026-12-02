@@ -85,6 +85,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -148,7 +149,14 @@ public class GradualDicomImporter extends ImporterHandlerA {
     public List<String> call() throws ClientException, ServerException {
         final ImportScope scope = _scope != null ? _scope : new ImportScope();
         try (ImportScope.Binding ignored = scope.bind()) {
-            return importObject();
+            _tellListeners = null;
+            final List<String> imported = importObject();
+            // Last, and outside importObject: the instance is in place, its lock is released, and what the read
+            // spooled is gone, so a slow listener holds none of it and nothing after this can fail the import.
+            if (_tellListeners != null) {
+                _tellListeners.run();
+            }
+            return imported;
         }
     }
 
@@ -192,7 +200,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
             Attributes dataset = received.getDataset();
 
             // Before any processor: processors and scripts change the dataset in place.
-            final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(anonymizedDicomListeners());
+            final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(anonymizedDicomListeners(), reportedListenerFailures());
             notifier.keepOriginal(dataset);
 
             DicomObjectI dicomObject = new DicomObjectFactory.MizerDicomObject(dataset);
@@ -466,8 +474,10 @@ public class GradualDicomImporter extends ImporterHandlerA {
             log.trace("Stored object {}/{}/{} as {} for {}", project, studyInstanceUID,
                     dataset.getString(Tag.SOPInstanceUID), session.getUrl(), source);
 
-            // Last, with the instance in place and its lock released: nothing after this can fail the import.
-            notifier.stored(dataset, scriptApplied, session, _parameters);
+            // Told by call(), once this method has let go of the received object and every scratch file.
+            final Attributes written = dataset;
+            final boolean anonymized = scriptApplied;
+            _tellListeners = () -> notifier.stored(written, anonymized, session, _parameters);
 
             return Collections.singletonList(_sessionUri);
         } catch (ClientException | ServerException e) {
@@ -578,6 +588,14 @@ public class GradualDicomImporter extends ImporterHandlerA {
                 return Collections.<AnonymizedDicomListener>emptyList();
             }
         });
+    }
+
+    /**
+     * The listeners whose failure has been logged with its stack trace in this import scope, so one that fails for
+     * every instance of a large retrieve is not logged in full each time.
+     */
+    private static Set<String> reportedListenerFailures() {
+        return ImportScope.scoped("archive.anonymizedDicomListenerFailures", ConcurrentHashMap::<String>newKeySet);
     }
 
     /** What {@link #applyScripts} did with an instance. */
@@ -989,6 +1007,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
 
     private String     _transferSyntax;
     private String     _sessionUri;
+    private Runnable   _tellListeners;
 
     private final MizerService _mizer;
     private final ArchiveProcessorInstanceService _processorInstanceService;

@@ -1,7 +1,6 @@
 package org.nrg.xnat.archive;
 
 import org.dcm4che3.data.Attributes;
-import org.dcm4che3.data.BulkData;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.VR;
 import org.dcm4che3.io.DicomInputStream;
@@ -28,12 +27,15 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -164,7 +166,7 @@ public class AnonymizedDicomNotifierTest {
         assertNotEquals(receivedStudyUid, onDisk.getString(Tag.StudyInstanceUID));
         assertEquals(onDisk.getString(Tag.StudyInstanceUID), call.anonymizedStudyUid);
         assertEquals(onDisk.getString(Tag.SeriesInstanceUID), call.anonymizedSeriesUid);
-        assertTrue("the pixel data is referenced in the file, not loaded", call.anonymizedPixelData instanceof BulkData);
+        assertNull("the read back stops before the pixel data", call.anonymizedPixelData);
     }
 
     @Test
@@ -215,10 +217,11 @@ public class AnonymizedDicomNotifierTest {
     }
 
     @Test
-    public void whatAScriptChangesInsideASequenceDoesNotReachTheOriginal() throws Exception {
-        final List<String> seen = new ArrayList<>();
+    public void theOriginalLeavesSequencesOutAndTheStoredHeaderKeepsThem() throws Exception {
+        final List<Object> seen = new ArrayList<>();
         final AnonymizedDicomListener listener = (original, anonymized, scriptApplied, sessionData, params) -> {
-            seen.add(original.getAttributes().getNestedDataset(Tag.ReferencedStudySequence).getString(Tag.ReferencedSOPInstanceUID));
+            seen.add(original.getAttributes().contains(Tag.ReferencedStudySequence));
+            seen.add(original.getAttributes().getString(Tag.StudyInstanceUID));
             seen.add(anonymized.getAttributes().getNestedDataset(Tag.ReferencedStudySequence).getString(Tag.ReferencedSOPInstanceUID));
         };
         final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(listener));
@@ -231,7 +234,71 @@ public class AnonymizedDicomNotifierTest {
         dataset.getNestedDataset(Tag.ReferencedStudySequence).setString(Tag.ReferencedSOPInstanceUID, VR.UI, "9.9.9");
         notifier.stored(dataset, true, session, parameters);
 
-        assertEquals(Arrays.asList("1.2.3", "9.9.9"), seen);
+        assertEquals(Arrays.asList(false, receivedStudyUid, "9.9.9"), seen);
+    }
+
+    @Test
+    public void theOriginalKeepsPrivateElements() throws Exception {
+        final List<String> seen = new ArrayList<>();
+        final AnonymizedDicomListener listener = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(original.getAttributes().getString("ACME", 0x00190010));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(listener));
+        final Attributes dataset = readHeader(FIXTURE);
+        dataset.setString("ACME", 0x00190010, VR.LO, "kept");
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(Collections.singletonList("kept"), seen);
+    }
+
+    @Test
+    public void aStackOverflowInAListenerStopsNeitherTheOthersNorTheImport() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomListener overflowing = (original, anonymized, scriptApplied, sessionData, params) -> {
+            throw new StackOverflowError();
+        };
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Arrays.asList(overflowing, recorder));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(1, recorder.calls.size());
+    }
+
+    @Test
+    public void anInterruptedListenerEndsTheRoundAndLeavesTheInterruptSet() throws Exception {
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomListener interrupted = (original, anonymized, scriptApplied, sessionData, params) -> {
+            throw new InterruptedException();
+        };
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Arrays.asList(interrupted, recorder));
+        final Attributes dataset = readHeader(FIXTURE);
+        notifier.keepOriginal(dataset);
+        try {
+            notifier.stored(dataset, false, session, parameters);
+
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertTrue(recorder.calls.isEmpty());
+        } finally {
+            // Cleared, so the interrupt does not reach the tests that follow on this thread.
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    public void aListenerThatKeepsFailingIsRememberedAcrossTheInstancesOfOneImport() throws Exception {
+        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+            throw new IllegalStateException("down");
+        };
+        final Set<String> reported = new HashSet<>();
+        for (int instance = 0; instance < 3; instance++) {
+            final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(failing), reported);
+            final Attributes dataset = readHeader(FIXTURE);
+            notifier.keepOriginal(dataset);
+            notifier.stored(dataset, false, session, parameters);
+        }
+
+        assertEquals(Collections.singleton(failing.getClass().getName()), reported);
     }
 
     @Test

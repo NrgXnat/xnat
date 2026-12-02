@@ -37,14 +37,17 @@ public interface AnonymizedDicomListener {
      * called again. It is not called for an instance a script or an archive processor rejected, or one that failed to
      * import.
      * <p>
-     * It is also called when no script ran, with <b>scriptApplied</b> false, so a listener can tell that an instance
-     * was stored as it arrived.
+     * It is also called when no script ran, with <b>scriptApplied</b> false. That flag counts only the site-wide
+     * script and a script sent with the request. An archive processor can change an instance too, with a script of
+     * its own or a study remapping, and the flag stays false. A listener that needs to know whether an identifier
+     * changed compares it in the two headers.
      * <p>
      * Both objects are for reading header elements only. Either may be partial: when the importer expects no script
      * it reads no further than the elements its identifier needs to place the instance, which with the identifiers
-     * XNAT provides include the Study and Series Instance UIDs. Bulk data such as pixel data is not loaded, and must
-     * not be read through these objects. Neither object may be kept after the call returns: the importer releases what
-     * they refer to.
+     * XNAT provides include the Study and Series Instance UIDs. <b>original</b> holds the top-level elements only:
+     * sequences are left out of it. Bulk data such as pixel data is not loaded, and must not be read through these
+     * objects: by the time of the call the importer has released what it refers to. Neither object may be kept after
+     * the call returns.
      * <p>
      * The call is made on the thread that received the instance, so a slow listener slows the import. Anything a
      * listener throws is logged and otherwise ignored: the instance is already stored.
@@ -53,7 +56,8 @@ public interface AnonymizedDicomListener {
      * it was written, the stored header is read back from the file; if that read fails, there is nothing to report, and
      * the importer logs an error naming the instance instead.
      *
-     * @param original      The header as it was received, before any archive processor or script. Read-only.
+     * @param original      The top-level elements of the header as it was received, before any archive processor or
+     *                      script, without its sequences. Read-only.
      * @param anonymized    The header as it was stored. When <b>scriptApplied</b> is false it differs from
      *                      <b>original</b> by what an archive processor changed and by the sender's AE title, which
      *                      the importer records in the file meta information.

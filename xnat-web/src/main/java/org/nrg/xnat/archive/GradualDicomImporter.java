@@ -202,7 +202,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
             Attributes dataset = received.getDataset();
 
             // Before any processor: processors and scripts change the dataset in place.
-            final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(anonymizedDicomListeners(), reportedListenerFailures());
+            final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(anonymizedDicomListeners(), reportedListenerFailures(), originalTagsWanted());
             notifier.keepOriginal(dataset);
 
             DicomObjectI dicomObject = new DicomObjectFactory.MizerDicomObject(dataset);
@@ -590,6 +590,14 @@ public class GradualDicomImporter extends ImporterHandlerA {
                 return Collections.<AnonymizedDicomListener>emptyList();
             }
         });
+    }
+
+    /**
+     * What the listeners want kept of each received header, asked of them once per import scope: the answer does not
+     * depend on the instance, and this runs for every one received.
+     */
+    private static AnonymizedDicomNotifier.OriginalTags originalTagsWanted() {
+        return ImportScope.scoped("archive.anonymizedDicomListenerOriginalTags", () -> AnonymizedDicomNotifier.OriginalTags.of(anonymizedDicomListeners()));
     }
 
     /**

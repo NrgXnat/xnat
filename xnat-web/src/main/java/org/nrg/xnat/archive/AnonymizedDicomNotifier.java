@@ -26,6 +26,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Tells the {@link AnonymizedDicomListener}s about one received instance: it keeps the header as it arrived and,
@@ -43,6 +44,7 @@ import java.util.Set;
 final class AnonymizedDicomNotifier {
     private final List<AnonymizedDicomListener> _listeners;
     private final Set<String>                   _reportedFailures;
+    private final OriginalTags                  _originalTags;
 
     private DicomObjectI _original;
     private DicomObjectI _readBack;
@@ -52,24 +54,74 @@ final class AnonymizedDicomNotifier {
         this(listeners, new HashSet<>());
     }
 
+    AnonymizedDicomNotifier(final Collection<? extends AnonymizedDicomListener> listeners, final Set<String> reportedFailures) {
+        this(listeners, reportedFailures, OriginalTags.of(listeners));
+    }
+
     /**
      * @param listeners        The listeners to tell.
      * @param reportedFailures The class names of the listeners whose failure has been logged in full. Shared by the
      *                         notifiers of one import, so a listener that fails for every instance of a large
      *                         retrieve leaves one stack trace and then a line per instance.
+     * @param originalTags     What the listeners want of the received header, worked out once for the import with
+     *                         {@link OriginalTags#of}.
      */
-    AnonymizedDicomNotifier(final Collection<? extends AnonymizedDicomListener> listeners, final Set<String> reportedFailures) {
+    AnonymizedDicomNotifier(final Collection<? extends AnonymizedDicomListener> listeners, final Set<String> reportedFailures, final OriginalTags originalTags) {
         _listeners = listeners == null ? Collections.emptyList() : List.copyOf(listeners);
         _reportedFailures = reportedFailures;
+        _originalTags = originalTags;
+    }
+
+    /**
+     * What the listeners of one import want kept of each received header: the tags any of them asked for, or every
+     * top-level element when one of them asked for that.
+     */
+    static final class OriginalTags {
+        private final boolean _all;
+        private final int[]   _tags;
+
+        private OriginalTags(final boolean all, final int[] tags) {
+            _all = all;
+            _tags = tags;
+        }
+
+        /**
+         * Asks each listener what it wants. A listener that fails to answer is logged and adds nothing; it is still
+         * called for each instance, with what the others asked for.
+         */
+        static OriginalTags of(final Collection<? extends AnonymizedDicomListener> listeners) {
+            // Always: without it the strings kept could not be decoded the way they arrived.
+            final Set<Integer> tags = new TreeSet<>(Collections.singleton(Tag.SpecificCharacterSet));
+            boolean all = false;
+            if (listeners != null) {
+                for (final AnonymizedDicomListener listener : listeners) {
+                    try {
+                        final int[] wanted = listener.originalTags();
+                        if (wanted == AnonymizedDicomListener.ALL_TOP_LEVEL) {
+                            all = true;
+                        } else {
+                            for (final int tag : wanted) {
+                                tags.add(tag);
+                            }
+                        }
+                    } catch (RuntimeException | LinkageError | StackOverflowError e) {
+                        log.error("The listener {} could not say which elements of a received header it wants, so none is kept on its account",
+                                  listener.getClass().getName(), e);
+                    }
+                }
+            }
+            return new OriginalTags(all, tags.stream().mapToInt(Integer::intValue).toArray());
+        }
     }
 
     /**
      * Keeps the header as it was received. Called right after the read, before any archive processor: processors and
      * scripts change the importer's dataset in place.
      * <p>
-     * Only the top-level elements are kept, and sequences and encapsulated pixel data are left out. Copying a sequence copies every item in it,
-     * which for an enhanced multi-frame object is an item tree per frame, for every instance received. The elements
-     * kept share their values with the dataset, so bulk data it references is not duplicated either.
+     * Only the top-level elements the listeners asked for are kept, and never a sequence or encapsulated pixel data.
+     * Copying a sequence copies every item in it, which for an enhanced multi-frame object is an item tree per frame,
+     * for every instance received. The elements kept share their values with the dataset, so bulk data it references
+     * is not duplicated either.
      * <p>
      * If the copy fails, no listener is told about this instance. The import carries on: a listener observes, and
      * must not be a reason an instance is refused.
@@ -82,19 +134,31 @@ final class AnonymizedDicomNotifier {
         }
         try {
             final Attributes copy = new Attributes(received.bigEndian(), received.size());
-            received.accept((attributes, tag, vr, value) -> {
-                // Not encapsulated pixel data either: its fragments are a list the copy would share with the
-                // dataset, and marking the copy read-only would close that list to the importer as well.
-                if (vr != VR.SQ && !(value instanceof Fragments)) {
-                    copy.setValue(tag, vr, value);
+            if (_originalTags._all) {
+                received.accept((attributes, tag, vr, value) -> {
+                    keep(copy, tag, vr, value);
+                    return true;
+                }, false);
+            } else {
+                for (final int tag : _originalTags._tags) {
+                    if (received.contains(tag)) {
+                        keep(copy, tag, received.getVR(tag), received.getValue(tag));
+                    }
                 }
-                return true;
-            }, false);
+            }
             // A listener observes. Reading still works on a read-only dataset; a change fails in the listener.
             copy.setReadOnly();
             _original = new DicomObjectFactory.MizerDicomObject(copy);
         } catch (Exception | StackOverflowError e) {
             log.error("Unable to keep the header of an instance as it was received, so no listener is told about it", e);
+        }
+    }
+
+    private static void keep(final Attributes copy, final int tag, final VR vr, final Object value) {
+        // Not encapsulated pixel data either: its fragments are a list the copy would share with the dataset, and
+        // marking the copy read-only would close that list to the importer as well.
+        if (vr != VR.SQ && !(value instanceof Fragments)) {
+            copy.setValue(tag, vr, value);
         }
     }
 

@@ -27,6 +27,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -437,6 +438,62 @@ public class AnonymizedDicomNotifierTest {
         assertEquals("both are still told", 2, seen.size());
         assertFalse("and neither is given what nobody asked for", seen.get(0).contains(Tag.PatientName));
         assertEquals("the other's identifiers are kept", receivedStudyUid, seen.get(0).getString(Tag.StudyInstanceUID));
+    }
+
+    @Test
+    public void aPrivateTagThatIsAskedForIsLeftOut() throws Exception {
+        final List<Attributes> seen = new ArrayList<>();
+        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(new Attributes(original.getAttributes()));
+        final Attributes dataset = readHeader(FIXTURE);
+        // Which block the creator gets depends on what the instance already holds, so the tags are read back.
+        dataset.setString("ACME", 0x00990010, VR.LO, "another vendor's, in the next instance");
+        final List<Integer> privateTags = new ArrayList<>();
+        for (final int tag : dataset.tags()) {
+            if ((tag >>> 16) == 0x0099) {
+                privateTags.add(tag);
+            }
+        }
+        assertEquals("the creator and its element", 2, privateTags.size());
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(
+                wanting(new int[]{privateTags.get(0), privateTags.get(1), Tag.StudyInstanceUID}, record)));
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertFalse(seen.get(0).contains(privateTags.get(0)));
+        assertFalse(seen.get(0).contains(privateTags.get(1)));
+        assertEquals(receivedStudyUid, seen.get(0).getString(Tag.StudyInstanceUID));
+    }
+
+    @Test
+    public void nativePixelDataThatIsAskedForIsLeftOut() throws Exception {
+        final List<Boolean> seen = new ArrayList<>();
+        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(original.getAttributes().contains(Tag.PixelData));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(wanting(new int[]{Tag.PixelData}, record)));
+        final Attributes dataset = readHeader(FIXTURE);
+        dataset.setBytes(Tag.PixelData, VR.OW, new byte[]{1, 2, 3, 4});
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(Collections.singletonList(false), seen);
+    }
+
+    @Test
+    public void theTimezoneOffsetIsKeptSoDatesReadAsTheyArrived() throws Exception {
+        final List<Date> seen = new ArrayList<>();
+        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+                seen.add(original.getAttributes().getDate(Tag.StudyDateAndTime));
+        final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(
+                wanting(new int[]{Tag.StudyDate, Tag.StudyTime}, record)));
+        final Attributes dataset = readHeader(FIXTURE);
+        dataset.setString(Tag.TimezoneOffsetFromUTC, VR.SH, "+0900");
+        dataset.setString(Tag.StudyDate, VR.DA, "20260101");
+        dataset.setString(Tag.StudyTime, VR.TM, "120000");
+        notifier.keepOriginal(dataset);
+        notifier.stored(dataset, false, session, parameters);
+
+        assertEquals(Collections.singletonList(dataset.getDate(Tag.StudyDateAndTime)), seen);
     }
 
     @Test

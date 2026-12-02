@@ -38,11 +38,11 @@ public interface AnonymizedDicomListener {
      * only what its listeners ask for, because it keeps it for every instance it receives: by default the three
      * identifiers that say which instance this is.
      * <p>
-     * Only top-level elements can be asked for. A tag that names a sequence or encapsulated pixel data is left out,
-     * and so is a tag the instance does not have. To read what is inside a sequence of the received instance, or its
-     * pixel data, use an archive processor: this interface does not offer them. Private elements are not
-     * offered either: a private element's tag depends on the block the instance reserved for its creator, so it
-     * cannot be named ahead of the instance. The Specific Character Set and the Timezone Offset From UTC are kept
+     * Only top-level elements can be asked for. A tag that names a sequence, pixel data or other bulk data is left
+     * out, and so is a tag the instance does not have. To read what is inside a sequence of the received instance, or
+     * its pixel data, use an archive processor: this interface does not offer them. Private elements are not offered
+     * either, and a private tag is left out: a private element's tag depends on the block the instance reserved for
+     * its creator, so it cannot be named ahead of the instance. The Specific Character Set and the Timezone Offset From UTC are kept
      * whatever is asked for, so that what is kept reads as it arrived.
      * <p>
      * All the listeners of a server are given the same <b>original</b>, which holds what any of them asked for. So a
@@ -51,7 +51,8 @@ public interface AnonymizedDicomListener {
      * This is not asked with an instance in hand, so the answer must not depend on one. It is asked once for an
      * import where the importer's caller shares one scope across the import, as the DICOM receiver, the DICOM archive
      * upload and the inbox do, and otherwise once for each instance. If it throws or returns null, the importer logs
-     * it and keeps nothing on this listener's account; the listener is still called. An empty array asks for nothing.
+     * it and keeps nothing on this listener's account; the listener is still called. An error of the JVM itself, such
+     * as running out of memory, is not held back. An empty array asks for nothing.
      *
      * @return The tags wanted. Never null.
      */
@@ -73,7 +74,7 @@ public interface AnonymizedDicomListener {
      * Both objects are for reading header elements only. Either may be partial: when the importer expects no script
      * it reads no further than the elements its identifier needs to place the instance, which with the identifiers
      * XNAT provides include the Study and Series Instance UIDs. <b>original</b> holds only the top-level elements
-     * the listeners asked for with {@link #originalTags()}, and never a sequence or encapsulated pixel data.
+     * the listeners asked for with {@link #originalTags()}, and never a sequence, pixel data or other bulk data.
      * <b>anonymized</b> is not narrowed in that way: it has every element that was read, with its sequences, and when it was
      * read back from the stored file it stops before the pixel data and has no bulk data elements. So an element
      * that is in <b>anonymized</b> and not in <b>original</b> was not necessarily added: it may not have been asked

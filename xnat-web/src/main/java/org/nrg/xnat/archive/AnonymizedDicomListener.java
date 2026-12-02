@@ -25,8 +25,8 @@ import java.util.Map;
  * What it covers is the scripts that run as an instance is received: the site-wide script and a script sent with the
  * request. A project's own anonymization script runs later, when the session is archived, renamed or moved, and may
  * change the identifiers again; no listener is told of that. Only {@link GradualDicomImporter} calls listeners, which
- * is every instance received over DICOM or DICOMweb, from the inbox, or from an uploaded DICOM archive. An upload of
- * a whole session through the session importer does not.
+ * is every instance received over DICOM, from the inbox, or from an uploaded DICOM archive, and whatever a plugin
+ * imports through that importer. An upload of a whole session through the session importer does not.
  * <p>
  * One bean is called from every thread that is receiving, at the same time, so an implementation must be thread-safe.
  */
@@ -45,22 +45,28 @@ public interface AnonymizedDicomListener {
      * Both objects are for reading header elements only. Either may be partial: when the importer expects no script
      * it reads no further than the elements its identifier needs to place the instance, which with the identifiers
      * XNAT provides include the Study and Series Instance UIDs. <b>original</b> holds the top-level elements only:
-     * sequences are left out of it. Bulk data such as pixel data is not loaded, and must not be read through these
+     * sequences and encapsulated pixel data are left out of it. <b>anonymized</b> has its sequences, and when it was
+     * read back from the stored file it stops before the pixel data and has no bulk data elements. So an element in one
+     * and not in the other is not a change: compare the elements both hold. Bulk data such as pixel data is not loaded, and must not be read through these
      * objects: by the time of the call the importer has released what it refers to. Neither object may be kept after
      * the call returns.
      * <p>
      * The call is made on the thread that received the instance, so a slow listener slows the import. Anything a
      * listener throws is logged and otherwise ignored: the instance is already stored.
      * <p>
-     * There is one case in which a stored instance is not reported. When a script had to be applied to the file after
-     * it was written, the stored header is read back from the file; if that read fails, there is nothing to report, and
-     * the importer logs an error naming the instance instead.
+     * A stored instance goes unreported in three cases, and the importer logs each:
+     * <ul>
+     * <li>When a script had to be applied to the file after it was written, the stored header is read back from the
+     * file. If that read fails there is nothing to report, and the error logged names the instance.</li>
+     * <li>If the received header cannot be copied, no listener is told about the instance.</li>
+     * <li>If the thread is interrupted while a listener runs, the listeners after that one are not called.</li>
+     * </ul>
      *
      * @param original      The top-level elements of the header as it was received, before any archive processor or
-     *                      script, without its sequences. Read-only.
-     * @param anonymized    The header as it was stored. When <b>scriptApplied</b> is false it differs from
-     *                      <b>original</b> by what an archive processor changed and by the sender's AE title, which
-     *                      the importer records in the file meta information.
+     *                      script, without its sequences or encapsulated pixel data. Read-only.
+     * @param anonymized    The header as it was stored. When <b>scriptApplied</b> is false, the elements it shares
+     *                      with <b>original</b> differ by what an archive processor changed and by the sender's AE
+     *                      title, which the importer records in the file meta information.
      * @param scriptApplied Whether at least one anonymization script ran on the instance.
      * @param session       The prearchive or direct-archive session the instance was stored in. Not to be changed.
      * @param parameters    The parameters of the import request. Read-only.

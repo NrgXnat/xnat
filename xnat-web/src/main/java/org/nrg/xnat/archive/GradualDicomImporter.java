@@ -149,7 +149,6 @@ public class GradualDicomImporter extends ImporterHandlerA {
     public List<String> call() throws ClientException, ServerException {
         final ImportScope scope = _scope != null ? _scope : new ImportScope();
         try (ImportScope.Binding ignored = scope.bind()) {
-            _tellListeners = null;
             final List<String> imported = importObject();
             // Last, and outside importObject: the instance is in place, its lock is released, and what the read
             // spooled is gone, so a slow listener holds none of it and nothing after this can fail the import.
@@ -157,6 +156,9 @@ public class GradualDicomImporter extends ImporterHandlerA {
                 _tellListeners.run();
             }
             return imported;
+        } finally {
+            // It holds the dataset and the session, which nothing needs once the listeners are told.
+            _tellListeners = null;
         }
     }
 

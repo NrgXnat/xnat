@@ -19,6 +19,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -34,8 +36,8 @@ import java.util.List;
  * same column covers every row.
  *
  * <p>A concurrent drop waits for every transaction that has the table open, and the initialization tasks run one
- * after another, so each drop gives up after 5 seconds of waiting for locks and the task stops trying after 60
- * seconds. What it leaves is dropped on a later start.</p>
+ * after another, so each drop gives up after 5 seconds and the task stops trying after 60 seconds. What it leaves is
+ * dropped on a later start.</p>
  */
 @Component
 @Slf4j
@@ -68,13 +70,14 @@ public class DropLowCardinalityHashIndexes extends AbstractInitializingTask {
         final List<String> indexes = _template.queryForList(QUERY_FIND_INDEXES, String.class);
         final List<String> dropped = new ArrayList<>();
         for (int i = 0; i < indexes.size(); i++) {
-            if (System.currentTimeMillis() - start > MAX_RUN_SECONDS * 1000L) {
+            final long remaining = MAX_RUN_SECONDS * 1000L - (System.currentTimeMillis() - start);
+            if (remaining <= 0) {
                 log.warn("Stopped dropping hash indexes on low-cardinality columns after {} seconds; a later start will try the {} left.", MAX_RUN_SECONDS, indexes.size() - i);
                 break;
             }
             final String index = indexes.get(i);
             try {
-                _template.execute((ConnectionCallback<Void>) connection -> drop(connection, index));
+                _template.execute((ConnectionCallback<Void>) connection -> drop(connection, index, Math.min(DROP_TIMEOUT_MILLIS, remaining)));
                 dropped.add(index);
             } catch (DataAccessException e) {
                 log.warn("Couldn't drop the hash index {}. It only slows inserts; the next start will try again.", index, e);
@@ -86,20 +89,33 @@ public class DropLowCardinalityHashIndexes extends AbstractInitializingTask {
         return dropped;
     }
 
-    private static Void drop(final Connection connection, final String index) throws SQLException {
+    /**
+     * Drops the index, giving up after the timeout. A statement timeout bounds the whole drop, where a lock timeout
+     * would bound each of its waits for an open transaction separately. The connection comes from the pool, so its own
+     * statement timeout is put back afterwards.
+     */
+    private static Void drop(final Connection connection, final String index, final long timeoutMillis) throws SQLException {
         try (final Statement statement = connection.createStatement()) {
-            statement.execute("SET lock_timeout = '" + LOCK_TIMEOUT + "'");
+            final String previous;
+            try (final ResultSet result = statement.executeQuery("SHOW statement_timeout")) {
+                result.next();
+                previous = result.getString(1);
+            }
+            statement.execute("SET statement_timeout = " + timeoutMillis);
             try {
                 statement.execute("DROP INDEX CONCURRENTLY IF EXISTS " + index);
             } finally {
-                statement.execute("RESET lock_timeout");
+                try (final PreparedStatement restore = connection.prepareStatement("SELECT set_config('statement_timeout', ?, false)")) {
+                    restore.setString(1, previous);
+                    restore.execute();
+                }
             }
         }
         return null;
     }
 
-    private static final String LOCK_TIMEOUT    = "5s";
-    private static final int    MAX_RUN_SECONDS = 60;
+    private static final long DROP_TIMEOUT_MILLIS = 5_000L;
+    private static final int  MAX_RUN_SECONDS     = 60;
 
     private static final String QUERY_FIND_INDEXES = """
                                                      SELECT format('%I.%I', n.nspname, c.relname)

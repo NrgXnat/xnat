@@ -16,12 +16,16 @@ import org.junit.Test;
 import org.nrg.xnat.services.XnatAppInfo;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -181,6 +185,74 @@ public class DropLowCardinalityHashIndexesTest {
         }
 
         assertThat(task().dropIndexes()).containsExactly("public.xnat_scan_extension1_hash");
+    }
+
+    /**
+     * A concurrent drop waits for the transactions open on the table one after another. Each wait here is shorter than
+     * 5 seconds, but together they're longer, and the drop still gives up after 5 seconds.
+     */
+    @Test(timeout = 120_000)
+    public void givesUpOnADropThatWaitsForSeveralTransactionsInTurn() throws Exception {
+        final Map<Integer, Connection> open   = new HashMap<>();
+        final ExecutorService          runner = Executors.newSingleThreadExecutor();
+        try {
+            for (int i = 0; i < 4; i++) {
+                final Connection connection = dataSource.getConnection();
+                connection.setAutoCommit(false);
+                try (final Statement statement = connection.createStatement();
+                     final ResultSet result = statement.executeQuery("SELECT pg_backend_pid(), count(*) FROM xnat_scan")) {
+                    result.next();
+                    open.put(result.getInt(1), connection);
+                }
+            }
+
+            final long                 start        = System.currentTimeMillis();
+            final Future<List<String>> run          = runner.submit(() -> task().dropIndexes());
+            final Map<Integer, Long>   waitingSince = new HashMap<>();
+            while (!run.isDone()) {
+                // End each transaction once the drop has waited 3 seconds for it
+                for (final Integer blocker : template.queryForList("SELECT unnest(pg_blocking_pids(pid)) FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'DROP INDEX CONCURRENTLY%'", Integer.class)) {
+                    final long since = waitingSince.computeIfAbsent(blocker, ignored -> System.currentTimeMillis());
+                    if (System.currentTimeMillis() - since >= 3_000 && open.containsKey(blocker)) {
+                        try (final Connection connection = open.remove(blocker)) {
+                            connection.rollback();
+                        }
+                    }
+                }
+                Thread.sleep(100);
+            }
+            final List<String> dropped = run.get();
+
+            assertThat(System.currentTimeMillis() - start).isLessThan(9_000);
+            assertThat(dropped).doesNotContain("public.xnat_scan_extension1_hash");
+        } finally {
+            for (final Connection connection : open.values()) {
+                connection.rollback();
+                connection.close();
+            }
+            runner.shutdown();
+            runner.awaitTermination(60, TimeUnit.SECONDS);
+        }
+    }
+
+    /**
+     * The task borrows a connection from the pool, where a site can give each connection its own settings with
+     * {@code datasource.connectionInitSql}. The requests that use the connection after the task get them unchanged.
+     */
+    @Test
+    public void leavesThePooledConnectionsTimeoutsAsTheyWere() throws Exception {
+        try (final Connection connection = dataSource.getConnection()) {
+            try (final Statement statement = connection.createStatement()) {
+                statement.execute("SET lock_timeout = '2s'");
+                statement.execute("SET statement_timeout = '3min'");
+            }
+            final JdbcTemplate pooled = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+
+            assertThat(new DropLowCardinalityHashIndexes(mock(XnatAppInfo.class), pooled).dropIndexes()).hasSize(3);
+
+            assertThat(pooled.queryForObject("SHOW lock_timeout", String.class)).isEqualTo("2s");
+            assertThat(pooled.queryForObject("SHOW statement_timeout", String.class)).isEqualTo("3min");
+        }
     }
 
     private static DropLowCardinalityHashIndexes task() {

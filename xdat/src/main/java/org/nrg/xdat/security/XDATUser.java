@@ -411,7 +411,7 @@ public class XDATUser extends XdatUser implements UserI, Serializable {
         if (StringUtils.equals(UserRole.ROLE_ADMINISTRATOR, role)) {
             final Collection<String> admins = Objects.requireNonNull(getRoleService()).getUsers(UserRole.ROLE_ADMINISTRATOR);
             admins.remove(getUsername());
-            if (XDAT.getNamedParameterJdbcTemplate().queryForObject(QUERY_ADMIN_COUNT, new MapSqlParameterSource(PARAM_ADMINS, admins), Integer.class) == 0) {
+            if (admins.isEmpty() || XDAT.getNamedParameterJdbcTemplate().queryForObject(QUERY_ADMIN_COUNT, new MapSqlParameterSource(PARAM_ADMINS, admins), Integer.class) == 0) {
                 throw new IllegalArgumentException("Can't remove the administrator role from user " + getUsername() + ": there are no other enabled verified users as administrators!");
             }
         }

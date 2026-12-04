@@ -411,15 +411,21 @@ public class XDATUser extends XdatUser implements UserI, Serializable {
         if (StringUtils.equals(UserRole.ROLE_ADMINISTRATOR, role)) {
             final Collection<String> admins = Objects.requireNonNull(getRoleService()).getUsers(UserRole.ROLE_ADMINISTRATOR);
             admins.remove(getUsername());
-            if (XDAT.getNamedParameterJdbcTemplate().queryForObject(QUERY_ADMIN_COUNT, new MapSqlParameterSource(PARAM_ADMINS, admins), Integer.class) == 0) {
+            if (admins.isEmpty() || XDAT.getNamedParameterJdbcTemplate().queryForObject(QUERY_ADMIN_COUNT, new MapSqlParameterSource(PARAM_ADMINS, admins), Integer.class) == 0) {
                 throw new IllegalArgumentException("Can't remove the administrator role from user " + getUsername() + ": there are no other enabled verified users as administrators!");
             }
         }
-        if (deleteXftRole(authenticatedUser, role) || deleteUserRole(authenticatedUser, role)) {
-            XDAT.triggerUserIEvent(getUsername(), XftItemEvent.UPDATE, ImmutableMap.<String, Object>of(OPERATION, OPERATION_DELETE_ROLE, ROLE, role));
-            return true;
+        final boolean deletedXftRole  = deleteXftRole(authenticatedUser, role);
+        boolean       deletedUserRole = false;
+        try {
+            deletedUserRole = deleteUserRole(authenticatedUser, role);
+        } finally {
+            // Fire the event even when the second delete fails, since the first one changed the user's roles
+            if (deletedXftRole || deletedUserRole) {
+                XDAT.triggerUserIEvent(getUsername(), XftItemEvent.UPDATE, ImmutableMap.<String, Object>of(OPERATION, OPERATION_DELETE_ROLE, ROLE, role));
+            }
         }
-        return false;
+        return deletedXftRole || deletedUserRole;
     }
 
     private boolean deleteUserRole(final UserI authenticatedUser, final String role) throws Exception {

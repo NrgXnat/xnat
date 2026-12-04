@@ -35,6 +35,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -77,9 +78,15 @@ public class TestXDATUserDeleteRole {
 
     @After
     public void tearDown() {
-        _saveItemHelper.close();
-        _workflows.close();
-        _xdat.close();
+        if (_saveItemHelper != null) {
+            _saveItemHelper.close();
+        }
+        if (_workflows != null) {
+            _workflows.close();
+        }
+        if (_xdat != null) {
+            _xdat.close();
+        }
     }
 
     @Test
@@ -103,6 +110,19 @@ public class TestXDATUserDeleteRole {
 
         _saveItemHelper.verify(() -> SaveItemHelper.unauthorizedRemoveChild(any(), eq("xdat:user/assigned_roles/assigned_role"), any(), eq(_admin), any()));
         verify(_userRoleService, never()).delete(any());
+        verifyOneUpdateEvent();
+    }
+
+    @Test
+    public void firesTheUpdateEventWhenOnlyTheXftDeleteSucceeds() throws Exception {
+        final XDATUser user = userWithXftRole(ROLE);
+        final UserRole userRole = mock(UserRole.class);
+        when(_userRoleService.findUserRole(USERNAME, ROLE)).thenReturn(userRole);
+        doThrow(new RuntimeException("database unavailable")).when(_userRoleService).delete(userRole);
+
+        assertThatThrownBy(() -> user.deleteRole(_admin, ROLE)).hasMessage("database unavailable");
+
+        _saveItemHelper.verify(() -> SaveItemHelper.unauthorizedRemoveChild(any(), eq("xdat:user/assigned_roles/assigned_role"), any(), eq(_admin), any()));
         verifyOneUpdateEvent();
     }
 

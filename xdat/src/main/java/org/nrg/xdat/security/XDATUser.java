@@ -416,12 +416,16 @@ public class XDATUser extends XdatUser implements UserI, Serializable {
             }
         }
         final boolean deletedXftRole  = deleteXftRole(authenticatedUser, role);
-        final boolean deletedUserRole = deleteUserRole(authenticatedUser, role);
-        if (deletedXftRole || deletedUserRole) {
-            XDAT.triggerUserIEvent(getUsername(), XftItemEvent.UPDATE, ImmutableMap.<String, Object>of(OPERATION, OPERATION_DELETE_ROLE, ROLE, role));
-            return true;
+        boolean       deletedUserRole = false;
+        try {
+            deletedUserRole = deleteUserRole(authenticatedUser, role);
+        } finally {
+            // Fire the event even when the second delete fails, since the first one changed the user's roles
+            if (deletedXftRole || deletedUserRole) {
+                XDAT.triggerUserIEvent(getUsername(), XftItemEvent.UPDATE, ImmutableMap.<String, Object>of(OPERATION, OPERATION_DELETE_ROLE, ROLE, role));
+            }
         }
-        return false;
+        return deletedXftRole || deletedUserRole;
     }
 
     private boolean deleteUserRole(final UserI authenticatedUser, final String role) throws Exception {

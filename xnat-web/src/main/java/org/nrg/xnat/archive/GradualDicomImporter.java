@@ -148,7 +148,16 @@ public class GradualDicomImporter extends ImporterHandlerA {
     public List<String> call() throws ClientException, ServerException {
         final ImportScope scope = _scope != null ? _scope : new ImportScope();
         try (ImportScope.Binding ignored = scope.bind()) {
-            return importObject();
+            final List<String> imported = importObject();
+            // Last, and outside importObject: the instance is in place, its lock is released, and what the read
+            // spooled is gone, so a slow listener holds none of it and nothing after this can fail the import.
+            if (_tellListeners != null) {
+                _tellListeners.run();
+            }
+            return imported;
+        } finally {
+            // It holds the dataset and the session, which nothing needs once the listeners are told.
+            _tellListeners = null;
         }
     }
 
@@ -190,6 +199,10 @@ public class GradualDicomImporter extends ImporterHandlerA {
             log.debug("Read {} of {}", received.isWhole() ? "the whole object" : "the identifying header", name);
             final String transferSyntaxUID = received.getTransferSyntax();
             Attributes dataset = received.getDataset();
+
+            // Before any processor: processors and scripts change the dataset in place.
+            final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(anonymizedDicomListeners(), LISTENER_FAILURES, originalTagsWanted());
+            notifier.keepOriginal(dataset);
 
             DicomObjectI dicomObject = new DicomObjectFactory.MizerDicomObject(dataset);
             processedObjects.add(dicomObject);
@@ -378,6 +391,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
             final File outputFile = getSafeFile(sessionFolder, scan, name, dataset,
                     Boolean.parseBoolean((String) _parameters.get(RENAME_PARAM)));
 
+            ScriptOutcome scripts = ScriptOutcome.NOT_APPLIED;
             final PrearcUtils.PrearcFileLock lock;
             try {
                 // Because filenames can overlap across scans, we need to include the scan id. Because the prearchive
@@ -417,7 +431,8 @@ public class GradualDicomImporter extends ImporterHandlerA {
                         }
                         return result;
                     };
-                    if (!applyScripts(inMemory, session, isNew, outputFile)) {
+                    scripts = applyScripts(inMemory, session, isNew, outputFile);
+                    if (scripts == ScriptOutcome.REJECTED) {
                         return returnEmptyList();
                     }
                     // Write what the scripts left, re-read like every round above: a processor may give
@@ -440,8 +455,15 @@ public class GradualDicomImporter extends ImporterHandlerA {
                     NativeDicomPreCompressor.preCompressIfNeeded(outputFile, transferSyntaxUID);
                 }
 
-                if (toAnonymize == null && !applyScripts(context -> _mizer.anonymize(outputFile, context), session, isNew, outputFile)) {
-                    return returnEmptyList();
+                if (toAnonymize == null) {
+                    scripts = applyScripts(context -> _mizer.anonymize(outputFile, context), session, isNew, outputFile);
+                    if (scripts == ScriptOutcome.REJECTED) {
+                        return returnEmptyList();
+                    }
+                    if (scripts == ScriptOutcome.APPLIED) {
+                        // The script changed the file, not the dataset, so what was stored has to be read from it.
+                        notifier.readBack(outputFile);
+                    }
                 }
             } finally {
                 //release the file lock
@@ -450,6 +472,11 @@ public class GradualDicomImporter extends ImporterHandlerA {
 
             log.trace("Stored object {}/{}/{} as {} for {}", project, studyInstanceUID,
                     dataset.getString(Tag.SOPInstanceUID), session.getUrl(), source);
+
+            // Told by call(), once this method has let go of the received object and every scratch file.
+            final Attributes written = dataset;
+            final boolean anonymized = scripts == ScriptOutcome.APPLIED;
+            _tellListeners = () -> notifier.stored(written, anonymized, session, _parameters);
 
             return Collections.singletonList(_sessionUri);
         } catch (ClientException | ServerException e) {
@@ -544,6 +571,51 @@ public class GradualDicomImporter extends ImporterHandlerA {
         }
     }
 
+    /**
+     * The beans to tell about each stored instance, looked up once per import scope: this runs for every received
+     * instance, and the beans do not change while the server runs. A caller that sets no scope gets one per
+     * instance (see {@link #call}), and so a lookup per instance. A lookup that fails, such as for a listener bean
+     * that cannot be created, is logged and leaves the import with no listeners: listeners observe, and must not be
+     * able to stop instances being received.
+     */
+    private static List<AnonymizedDicomListener> anonymizedDicomListeners() {
+        return ImportScope.scoped("archive.anonymizedDicomListeners", () -> {
+            try {
+                final Map<String, AnonymizedDicomListener> listeners = XDAT.getContextService().getBeansOfType(AnonymizedDicomListener.class);
+                return listeners == null ? Collections.<AnonymizedDicomListener>emptyList() : List.copyOf(listeners.values());
+            } catch (RuntimeException | LinkageError e) {
+                LISTENER_FAILURES.error(log, "listener lookup", e,
+                                        "Unable to look up the listeners for anonymized DICOM instances, so none is told about the instance being received or the rest of its import");
+                return Collections.<AnonymizedDicomListener>emptyList();
+            }
+        });
+    }
+
+    /**
+     * What the listeners want kept of each received header, asked of them once per import scope: the answer does not
+     * depend on the instance, and this runs for every one received.
+     */
+    private static AnonymizedDicomNotifier.OriginalTags originalTagsWanted() {
+        return ImportScope.scoped("archive.anonymizedDicomListenerOriginalTags", () -> AnonymizedDicomNotifier.OriginalTags.of(anonymizedDicomListeners(), LISTENER_FAILURES));
+    }
+
+    /**
+     * Where what goes wrong with the listeners is logged, so one that fails for every instance is not logged in full
+     * each time. Not kept per import scope: a caller that sets no scope gets one per instance, and would get a
+     * stack trace per instance with it.
+     */
+    private static final AnonymizedDicomNotifier.FailureLog LISTENER_FAILURES = new AnonymizedDicomNotifier.FailureLog();
+
+    /** What {@link #applyScripts} did with an instance. */
+    private enum ScriptOutcome {
+        /** A script rejected the instance. Nothing of it is kept. */
+        REJECTED,
+        /** No script applies to the instance, which is stored as it is. */
+        NOT_APPLIED,
+        /** At least one script ran on the instance. */
+        APPLIED
+    }
+
     /** Runs one script, in memory or against the written file. */
     @FunctionalInterface
     private interface ScriptApplication {
@@ -559,9 +631,11 @@ public class GradualDicomImporter extends ImporterHandlerA {
      * @param isNew      Whether this import created the session row.
      * @param outputFile Where the instance is, or is about to be, written.
      *
-     * @return false if a script rejected the instance, in which case nothing of it is kept.
+     * @return Whether a script rejected the instance, in which case nothing of it is kept, and otherwise whether any
+     *         script ran on it.
      */
-    private boolean applyScripts(final ScriptApplication apply, final SessionData session, final AtomicBoolean isNew, final File outputFile) throws ServerException, ClientException {
+    private ScriptOutcome applyScripts(final ScriptApplication apply, final SessionData session, final AtomicBoolean isNew, final File outputFile) throws ServerException, ClientException {
+        boolean applied = false;
         // check to see of this session came in through an application that may have performed anonymization
         // prior to transfer, e.g. the XNAT Upload Assistant.
         if (!session.getPreventAnon() && DefaultAnonUtils.getService().isSiteWideScriptEnabled()) {
@@ -572,12 +646,13 @@ public class GradualDicomImporter extends ImporterHandlerA {
                             session.getFolderName(), c.getId(), c.getContents(), true, false));
                     if (anonResult instanceof AnonymizationResultReject) {
                         FileUtils.deleteQuietly(outputFile);
-                        return false;
+                        return ScriptOutcome.REJECTED;
                     }
                     else if (anonResult instanceof AnonymizationResultError) {
                         // Errors of this type are script evaluation problems.
                         handleAnonymizationError(isNew, session, outputFile, new ServerException(String.join("\n",anonResult.getMessages())));
                     }
+                    applied = true;
                 } else {
                     log.debug("Anonymization is not enabled, allowing session {} {} {} to proceed without " +
                             "anonymization.", session.getProject(), session.getSubject(), session.getName());
@@ -600,7 +675,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
                         session.getFolderName(), 0L, new ByteArrayInputStream(inlineAnonScript.getBytes(StandardCharsets.UTF_8)), false, false));
                 if (inlineResult instanceof AnonymizationResultReject) {
                     FileUtils.deleteQuietly(outputFile);
-                    return false;
+                    return ScriptOutcome.REJECTED;
                 } else if (inlineResult instanceof AnonymizationResultError) {
                     // A valid script that errors on this data (e.g. an absent tag) returns an error
                     // result: a 400, cleaned up like the site-wide path. A script that can't be parsed or run
@@ -610,6 +685,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
                                     String.join("\n", inlineResult.getMessages()));
                     handleAnonymizationError(isNew, session, outputFile, error, error);
                 }
+                applied = true;
             } catch (ClientException e) {
                 throw e;
             } catch (MizerException e) {
@@ -625,7 +701,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
                 handleAnonymizationError(isNew, session, outputFile, e);
             }
         }
-        return true;
+        return applied ? ScriptOutcome.APPLIED : ScriptOutcome.NOT_APPLIED;
     }
 
     /**
@@ -939,6 +1015,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
 
     private String     _transferSyntax;
     private String     _sessionUri;
+    private Runnable   _tellListeners;
 
     private final MizerService _mizer;
     private final ArchiveProcessorInstanceService _processorInstanceService;

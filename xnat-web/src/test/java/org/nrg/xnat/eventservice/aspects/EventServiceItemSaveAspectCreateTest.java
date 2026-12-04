@@ -4,6 +4,7 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.junit.Before;
 import org.junit.Test;
 import org.nrg.xdat.model.XnatImageassessordataI;
+import org.nrg.xdat.model.XnatImagescandataI;
 import org.nrg.xdat.model.XnatSubjectassessordataI;
 import org.nrg.xdat.model.XnatSubjectdataI;
 import org.nrg.xdat.om.XnatMrsessiondata;
@@ -14,6 +15,7 @@ import org.nrg.xft.event.EventMetaI;
 import org.nrg.xft.security.UserI;
 import org.nrg.xnat.eventservice.events.EventServiceEvent;
 import org.nrg.xnat.eventservice.events.ImageAssessorEvent;
+import org.nrg.xnat.eventservice.events.ScanEvent;
 import org.nrg.xnat.eventservice.events.SessionEvent;
 import org.nrg.xnat.eventservice.events.SubjectAssessorEvent;
 import org.nrg.xnat.eventservice.events.SubjectEvent;
@@ -29,6 +31,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.verify;
@@ -36,7 +39,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * XFT stores a new item that matches a stored row on its unique fields, such as project and label, as an update of
- * that row and gives the item that row's key. Such a save creates nothing, so it mustn't report a create.
+ * that row and gives the item that row's key. Such a save doesn't create the item, so it mustn't report a create for
+ * it, but it can add children to the stored row, so their creates are still reported.
  */
 public class EventServiceItemSaveAspectCreateTest {
     private static final String NEW_KEY    = "XNAT02_S00007";
@@ -79,6 +83,22 @@ public class EventServiceItemSaveAspectCreateTest {
     @Test
     public void aNewSessionIsReportedAsCreated() throws Throwable {
         assertEquals(List.of(SessionEvent.class.getSimpleName(), SubjectAssessorEvent.class.getSimpleName()), save(newSession(), false));
+    }
+
+    @Test
+    public void aNewSessionSavedAsAStoredSessionStillReportsItsScans() throws Throwable {
+        final ItemI session = newSession();
+        doReturn(List.of(mock(XnatImagescandataI.class))).when((XnatMrsessiondata) session).getScans_scan();
+
+        assertEquals(List.of(ScanEvent.class.getSimpleName()), save(session, true));
+    }
+
+    @Test
+    public void aNewSubjectSavedAsAStoredSubjectStillReportsItsExperiments() throws Throwable {
+        final ItemI subject = newSubject();
+        doReturn(List.of(mock(XnatSubjectassessordataI.class))).when((XnatSubjectdata) subject).getExperiments_experiment();
+
+        assertEquals(List.of(SubjectAssessorEvent.class.getSimpleName()), save(subject, true));
     }
 
     @Test

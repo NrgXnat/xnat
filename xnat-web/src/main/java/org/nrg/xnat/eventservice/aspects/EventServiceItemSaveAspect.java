@@ -114,6 +114,10 @@ public class EventServiceItemSaveAspect {
                     proceedingReturn = save.proceed();
                     if (!savedAsAnotherItem(item, keyBeforeSave)) {
                         triggerSubjectCreate(subject, user);
+                    } else {
+                        // The subject was stored as the one that has its project and label, so it isn't new, but the
+                        // save may have added experiments to it. Which ones it added isn't known here.
+                        triggerSubjectChildrenCreate(subject, user);
                     }
 
                 } else if (item instanceof XnatSubjectdataI &&
@@ -199,6 +203,11 @@ public class EventServiceItemSaveAspect {
                         proceedingReturn = save.proceed();
                         if (!savedAsAnotherItem(item, keyBeforeSave)) {
                             triggerSessionCreate(session, user);
+                        } else {
+                            // The session was stored as the one that has its project and label, so it isn't new, but
+                            // the save may have added scans, assessors, or resources to it. Which ones it added isn't
+                            // known here.
+                            triggerSessionChildrenCreate(session, user);
                         }
                     } else {
                         log.debug("Existing Session Data Save : xsiType: {}", item.getXSIType());
@@ -374,6 +383,9 @@ public class EventServiceItemSaveAspect {
     //** Subject Triggers **//
     private void triggerSubjectCreate(XnatSubjectdataI subject, UserI user){
         eventService.triggerEvent(new SubjectEvent(subject, user.getLogin(), SubjectEvent.Status.CREATED, subject.getProject()));
+        triggerSubjectChildrenCreate(subject, user);
+    }
+    private void triggerSubjectChildrenCreate(XnatSubjectdataI subject, UserI user){
         if (subject.getExperiments_experiment() != null) {
             for (XnatSubjectassessordataI sa : subject.getExperiments_experiment()) {
                 triggerSubjectAssessorCreate(sa, user);
@@ -416,6 +428,9 @@ public class EventServiceItemSaveAspect {
     }
     private void triggerSessionCreate(XnatImagesessiondataI session, UserI user){
         eventService.triggerEvent(new SessionEvent(session, user.getLogin(), SessionEvent.Status.CREATED, session.getProject()));
+        triggerSessionChildrenCreate(session, user);
+    }
+    private void triggerSessionChildrenCreate(XnatImagesessiondataI session, UserI user){
         List<XnatImagescandataI> scans = session.getScans_scan();
         if (scans != null && !scans.isEmpty()) {
             scans.forEach(sc -> triggerScanCreate(sc, session.getProject(), user));

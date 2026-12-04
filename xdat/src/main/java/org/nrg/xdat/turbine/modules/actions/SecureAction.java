@@ -9,6 +9,7 @@
 
 package org.nrg.xdat.turbine.modules.actions;
 
+import static org.springframework.http.HttpHeaders.ORIGIN;
 import static org.springframework.http.HttpHeaders.USER_AGENT;
 
 import eu.bitwalker.useragentutils.Browser;
@@ -52,6 +53,8 @@ import java.net.URLEncoder;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Enumeration;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import javax.annotation.Nonnull;
 import javax.servlet.http.Cookie;
@@ -190,7 +193,7 @@ public abstract class SecureAction extends VelocitySecureAction {
         //let anyone using something other than a browser ignore the token.
         final String userAgent = request.getHeader(USER_AGENT);
         if (!strict) {
-            if (StringUtils.isBlank(userAgent) || StringUtils.contains(userAgent, "XNATDesktopClient")) {
+            if (isCsrfExemptBearerRequest(request) || StringUtils.isBlank(userAgent) || StringUtils.contains(userAgent, "XNATDesktopClient")) {
                 return true;
             } else {
                 final Browser browser = Browser.parseUserAgentString(userAgent);
@@ -208,8 +211,7 @@ public abstract class SecureAction extends VelocitySecureAction {
         }
         assert serverToken != null;
 
-        final String method = request.getMethod();
-        if (StringUtils.equalsAnyIgnoreCase(method, "POST", "PUT", "DELETE")) {
+        if (isTokenCheckedMethod(request)) {
             //pull the token out of the parameter
             if (serverToken.equalsIgnoreCase(clientToken)) {
                 return true;
@@ -217,6 +219,45 @@ public abstract class SecureAction extends VelocitySecureAction {
             handleCsrfTokenError(request);
         }
         return true;
+    }
+
+    /**
+     * Indicates whether a bearer request can skip the CSRF check: it has no session, and it isn't a write sent by a
+     * browser. A request with a session is checked even with a bearer header, since the session may be what
+     * authenticated it. A browser write is checked because a proxy can turn a browser's cookie into a bearer header,
+     * which makes the token as ambient as a cookie. Browsers send Origin on POST, PUT, and DELETE, and Sec-Fetch-Site on
+     * every request, which page script can't remove and a proxy that strips Origin leaves in place. Sec-Fetch-Site is
+     * "none" only for a request the user starts themselves, never one a page makes, and Electron's session.fetch()
+     * sends "none" too, so it doesn't count. Desktop tools and scripts send no Origin. Only callers that aren't
+     * strict use this: openid-auth-plugin gives a bearer request a throwaway session that getSession(false) doesn't
+     * report, even inside Turbine, so Turbine actions would skip their check too.
+     */
+    private static boolean isCsrfExemptBearerRequest(final HttpServletRequest request) {
+        return hasBearerToken(request)
+               && request.getSession(false) == null
+               && !(isTokenCheckedMethod(request) && isSentByBrowser(request));
+    }
+
+    /**
+     * Indicates whether the request has a bearer token the way openid-auth-plugin reads one: "Bearer", one or more
+     * spaces or tabs, and a token that isn't blank.
+     */
+    private static boolean hasBearerToken(final HttpServletRequest request) {
+        final String header = request.getHeader(AUTH_HEADER_NAME);
+        if (header == null) {
+            return false;
+        }
+        final Matcher matcher = BEARER_HEADER.matcher(header);
+        return matcher.matches() && StringUtils.isNotBlank(matcher.group(1).trim());
+    }
+
+    private static boolean isSentByBrowser(final HttpServletRequest request) {
+        final String site = request.getHeader(SEC_FETCH_SITE);
+        return request.getHeader(ORIGIN) != null || (site != null && !StringUtils.equalsIgnoreCase(site, "none"));
+    }
+
+    private static boolean isTokenCheckedMethod(final HttpServletRequest request) {
+        return StringUtils.equalsAnyIgnoreCase(request.getMethod(), "POST", "PUT", "DELETE");
     }
 
     public static void handleCsrfTokenError(final HttpServletRequest request) throws InvalidCsrfException {
@@ -339,6 +380,8 @@ public abstract class SecureAction extends VelocitySecureAction {
 
     private static final String CSRF_MESSAGE_FORMAT    = "%s on URL: %s from %s:\nHeaders:\n%s\nCookies:\n%s";
     private static final String AUTH_HEADER_NAME       = "Authorization";
+    private static final Pattern BEARER_HEADER         = Pattern.compile("bearer[ \\t]+(.*)", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final String SEC_FETCH_SITE         = "Sec-Fetch-Site";
     private static final String AUTH_HEADER_MASK_VALUE = "XXXXXXXXX";
     private static final String NO_HEADERS_OR_COOKIES  = " * <none>";
 }

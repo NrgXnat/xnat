@@ -22,6 +22,10 @@ import org.nrg.xdat.security.user.exceptions.InvalidCsrfException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
 
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletRequestWrapper;
+import javax.servlet.http.HttpSession;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -32,8 +36,8 @@ import static org.mockito.Mockito.when;
  * Tests {@link SecureAction#isCsrfTokenOk(javax.servlet.http.HttpServletRequest, boolean)} for requests from a browser
  * user agent: a request authenticated by a bearer token with no HTTP session skips the check unless it is a write that
  * carries an Origin header or a Sec-Fetch-Site header other than "none", and every request with a session or without a
- * bearer header is checked as before. Strict callers, and Turbine actions through
- * {@link SecureAction#isCsrfTokenOk(RunData)}, get the same exemption.
+ * bearer header is checked as before. Strict callers, which include Turbine actions through
+ * {@link SecureAction#isCsrfTokenOk(RunData)}, don't get the exemption.
  */
 public class SecureActionCsrfTest {
     private static final String BROWSER    = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
@@ -146,22 +150,45 @@ public class SecureActionCsrfTest {
     }
 
     @Test
-    public void strictCallersGetTheSameBearerExemption() throws InvalidCsrfException {
-        final MockHttpServletRequest read = browserRequest("GET", "Bearer abc.def.ghi");
-        assertThat(SecureAction.isCsrfTokenOk(read, true)).isTrue();
-        assertThat(read.getSession(false)).isNull();
+    public void bearerWithTabsOrSeveralSpacesSkipsTheCheck() throws InvalidCsrfException {
+        for (final String header : new String[]{"Bearer\tabc.def.ghi", "Bearer   abc.def.ghi", "BEARER \t abc.def.ghi"}) {
+            assertThat(SecureAction.isCsrfTokenOk(browserRequest("GET", header), false)).as(header).isTrue();
+        }
+    }
 
-        final MockHttpServletRequest browserWrite = browserRequest("POST", "Bearer abc.def.ghi");
-        browserWrite.addHeader("Origin", "https://attacker.example");
-        assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(browserWrite, true)).isInstanceOf(InvalidCsrfException.class);
+    @Test
+    public void bearerWithoutATokenIsChecked() {
+        for (final String header : new String[]{"Bearer", "Bearer ", "Bearer \t ", "Bearerabc.def.ghi"}) {
+            assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(browserRequest("GET", header), false)).as(header).isInstanceOf(InvalidCsrfException.class);
+        }
+    }
 
-        final MockHttpServletRequest withSession = withSession(browserRequest("POST", "Bearer abc.def.ghi"));
-        assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(withSession, true)).isInstanceOf(InvalidCsrfException.class);
+    @Test
+    public void strictCallersDontGetTheBearerExemption() {
+        for (final String method : new String[]{"GET", "POST"}) {
+            final MockHttpServletRequest request = browserRequest(method, "Bearer abc.def.ghi");
+            assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(request, true)).as(method).isInstanceOf(InvalidCsrfException.class);
+        }
+    }
+
+    @Test
+    public void turbineActionsCheckABearerRequestWithAThrowawaySession() throws InvalidCsrfException {
+        // openid-auth-plugin wraps a bearer request so that getSession() returns a throwaway session and
+        // getSession(false) returns null, even after Turbine has called getSession()
+        for (final String method : new String[]{"GET", "POST"}) {
+            assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(runData(withThrowawaySession(browserRequest(method, "Bearer abc.def.ghi")), null))).as(method).isInstanceOf(InvalidCsrfException.class);
+        }
+        final MockHttpServletRequest userStarted = browserRequest("POST", "Bearer abc.def.ghi");
+        userStarted.addHeader("Sec-Fetch-Site", "none");
+        assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(runData(withThrowawaySession(userStarted), null))).isInstanceOf(InvalidCsrfException.class);
+
+        // the REST guard isn't strict, so the same requests pass there
+        assertThat(SecureAction.isCsrfTokenOk(withThrowawaySession(browserRequest("GET", "Bearer abc.def.ghi")), false)).isTrue();
+        assertThat(SecureAction.isCsrfTokenOk(withThrowawaySession(browserRequest("POST", "Bearer abc.def.ghi")), false)).isTrue();
     }
 
     @Test
     public void turbineRequestWithASessionIsCheckedAgainstItsToken() throws InvalidCsrfException {
-        // Turbine creates a session before it runs an action, so a bearer request through Turbine has one
         final MockHttpServletRequest request = withSession(browserRequest("POST", "Bearer abc.def.ghi"));
         assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(runData(request, null))).isInstanceOf(InvalidCsrfException.class);
         assertThatThrownBy(() -> SecureAction.isCsrfTokenOk(runData(request, "another-token"))).isInstanceOf(InvalidCsrfException.class);
@@ -184,13 +211,28 @@ public class SecureActionCsrfTest {
         return request;
     }
 
-    private static RunData runData(final MockHttpServletRequest request, final String token) {
+    private static RunData runData(final HttpServletRequest request, final String token) {
         final ParameterParser parameters = mock(ParameterParser.class);
         when(parameters.get("XNAT_CSRF")).thenReturn(token);
         final RunData data = mock(RunData.class);
         when(data.getRequest()).thenReturn(request);
         when(data.getParameters()).thenReturn(parameters);
         return data;
+    }
+
+    private static HttpServletRequest withThrowawaySession(final MockHttpServletRequest request) {
+        final HttpSession throwaway = new MockHttpSession();
+        return new HttpServletRequestWrapper(request) {
+            @Override
+            public HttpSession getSession(final boolean create) {
+                return create ? throwaway : null;
+            }
+
+            @Override
+            public HttpSession getSession() {
+                return throwaway;
+            }
+        };
     }
 
     private static MockHttpServletRequest withSession(final MockHttpServletRequest request) {

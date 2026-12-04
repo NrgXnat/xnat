@@ -295,7 +295,17 @@ public class ThreadAndProcessFileLock {
             // Try for both the thread lock and the file lock
             try {
                 if (threadLock.tryLock(250L, TimeUnit.MILLISECONDS)) {
-                    if (tryFileLock()) {
+                    boolean locked = false;
+                    try {
+                        locked = tryFileLock();
+                    } catch (IOException | RuntimeException | Error e) {
+                        // The thread lock is shared by every accessor of this file in this JVM. If it isn't released
+                        // here, the caller never gets to unlock() and every other accessor waits it out and times out.
+                        threadLock.unlock();
+                        closeQuietly();
+                        throw e;
+                    }
+                    if (locked) {
                         return;
                     }
                     threadLock.unlock();
@@ -307,6 +317,14 @@ public class ThreadAndProcessFileLock {
 
         dummyRAF.close();
         throw new IOException("Unable to acquire thread and process locks");
+    }
+
+    private void closeQuietly() {
+        try {
+            dummyRAF.close();
+        } catch (IOException e) {
+            log.debug("Couldn't close the lock file {}", dummyFile, e);
+        }
     }
 
     /**

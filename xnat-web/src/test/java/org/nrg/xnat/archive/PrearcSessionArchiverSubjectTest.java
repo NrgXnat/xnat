@@ -106,18 +106,22 @@ public class PrearcSessionArchiverSubjectTest {
             return theirs;
         }), null);
         start(first);
-        assertTrue(holding.await(10, SECONDS));
-
-        final FutureTask<Void> second       = new FutureTask<>(() -> lookUp(() -> theirs), null);
-        final Thread           secondThread = start(second);
-        await().atMost(10, SECONDS).until(() -> waitingInArchiver(secondThread));
-
-        release.countDown();
-        first.get(10, SECONDS);
         try {
-            second.get(2, SECONDS);
-        } catch (TimeoutException e) {
-            fail("The second archive was still waiting 2 seconds after the first released the subject");
+            assertTrue(holding.await(10, SECONDS));
+
+            final FutureTask<Void> second       = new FutureTask<>(() -> lookUp(() -> theirs), null);
+            final Thread           secondThread = start(second);
+            await().atMost(10, SECONDS).until(() -> waitingInArchiver(secondThread));
+
+            release.countDown();
+            first.get(10, SECONDS);
+            try {
+                second.get(2, SECONDS);
+            } catch (TimeoutException e) {
+                fail("The second archive was still waiting 2 seconds after the first released the subject");
+            }
+        } finally {
+            release.countDown();
         }
     }
 

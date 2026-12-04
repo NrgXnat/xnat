@@ -114,9 +114,10 @@ final class AnonymizedDicomNotifier {
                         // Whatever it is, as for a listener that fails when it is told: one written in another
                         // language can throw a checked exception here, and none of this may stop an import.
                         rethrowIfJvmError(e);
-                        failures.error(log, nameOf(listener), e,
+                        final String name = nameOf(listener);
+                        failures.error(log, name + ".originalTags", e,
                                        "The listener {} could not say which elements of a received header it wants, so none is kept on its account",
-                                       nameOf(listener));
+                                       name);
                     }
                 }
             }
@@ -231,9 +232,10 @@ final class AnonymizedDicomNotifier {
                     break;
                 } catch (Throwable e) {
                     rethrowIfJvmError(e);
-                    _failures.error(log, nameOf(listener), e,
+                    final String name = nameOf(listener);
+                    _failures.error(log, name + ".afterAnonymization", e,
                                     "The listener {} failed for the instance stored as {} in session {} of project {}",
-                                    nameOf(listener), storedAs(anonymized), session.getName(), session.getProject());
+                                    name, storedAs(anonymized), session.getName(), session.getProject());
                 }
             }
         } finally {
@@ -304,20 +306,28 @@ final class AnonymizedDicomNotifier {
 
         /**
          * @param logger  The logger of the class reporting the failure.
-         * @param source  What failed, such as a listener's class name.
+         * @param source  What failed and where, such as a listener's class name and the method that threw: two
+         *                methods of one listener that fail alike must not take each other's stack trace.
          * @param failure What it threw.
          * @param message What happened, as a logging pattern with no closing period.
          * @param args    The pattern's arguments.
          */
         void error(final org.slf4j.Logger logger, final String source, final Throwable failure, final String message, final Object... args) {
-            final Throwable root    = rootOf(failure);
-            final String    kind    = source + ":" + failure.getClass().getName() + (root == failure ? "" : ">" + root.getClass().getName());
-            final Object[]  andLast = Arrays.copyOf(args, args.length + 1);
-            if (traceDue(kind)) {
-                andLast[args.length] = failure;
-                logger.error(message + ". Failures of this kind are logged without the stack trace for the next hour", andLast);
-            } else {
-                andLast[args.length] = describe(failure);
+            final Object[] andLast = Arrays.copyOf(args, args.length + 1);
+            try {
+                final Throwable root = rootOf(failure);
+                final String    kind = source + ":" + failure.getClass().getName() + (root == failure ? "" : ">" + root.getClass().getName());
+                if (traceDue(kind)) {
+                    andLast[args.length] = failure;
+                    logger.error(message + ". Failures of this kind are logged without the stack trace for the next hour", andLast);
+                } else {
+                    andLast[args.length] = describe(failure);
+                    logger.error(message + ": {}", andLast);
+                }
+            } catch (RuntimeException | StackOverflowError unreadable) {
+                // An exception can fail when asked for its cause or its message. Every caller is in a catch block
+                // that must not throw, so the failure is logged by its class, which cannot.
+                andLast[args.length] = failure.getClass().getName() + ", which could not be described";
                 logger.error(message + ": {}", andLast);
             }
         }

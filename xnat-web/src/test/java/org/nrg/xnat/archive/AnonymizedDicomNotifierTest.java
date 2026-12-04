@@ -290,7 +290,7 @@ public class AnonymizedDicomNotifierTest {
             storeUnchanged(notifier(failures, failing), readHeader(FIXTURE));
         }
 
-        assertEquals(Collections.singleton(failing.getClass().getName() + ":" + IllegalStateException.class.getName()), failures.traced());
+        assertEquals(Collections.singleton(failing.getClass().getName() + ".afterAnonymization:" + IllegalStateException.class.getName()), failures.traced());
     }
 
     @Test
@@ -394,6 +394,53 @@ public class AnonymizedDicomNotifierTest {
 
         assertEquals(3, errors.size());
         assertEquals(1, withAStackTrace(errors));
+    }
+
+    @Test
+    public void aListenerThatFailsAlikeInBothMethodsLeavesAStackTraceForEach() throws Throwable {
+        final List<AnonymizedDicomListener> listeners = Collections.singletonList(new AnonymizedDicomListener() {
+            @Override
+            public int[] originalTags() {
+                throw new IllegalStateException("not wired");
+            }
+
+            @Override
+            public void afterAnonymization(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
+                                           final SessionData sessionData, final Map<String, Object> params) {
+                throw new IllegalStateException("not wired");
+            }
+        });
+        final FailureLog failures = new FailureLog();
+
+        final List<ILoggingEvent> errors = errorsLoggedBy(() -> {
+            for (int instance = 0; instance < 2; instance++) {
+                storeUnchanged(new AnonymizedDicomNotifier(listeners, failures, AnonymizedDicomNotifier.OriginalTags.of(listeners, failures)), readHeader(FIXTURE));
+            }
+        });
+
+        assertEquals(4, errors.size());
+        assertEquals(2, withAStackTrace(errors));
+        assertNotNull(errors.get(0).getThrowableProxy());
+        assertNotNull(errors.get(1).getThrowableProxy());
+    }
+
+    @Test
+    public void anExceptionThatCannotBeDescribedIsStillLoggedAndDoesNotEscape() throws Throwable {
+        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+            throw new IllegalStateException("down") {
+                @Override
+                public synchronized Throwable getCause() {
+                    throw new UnsupportedOperationException("no cause for you");
+                }
+            };
+        };
+        final Recorder recorder = new Recorder();
+
+        final List<ILoggingEvent> errors = errorsLoggedBy(() -> storeUnchanged(notifier(failing, recorder), readHeader(FIXTURE)));
+
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0).getFormattedMessage(), errors.get(0).getFormattedMessage().contains("could not be described"));
+        assertEquals(1, recorder.calls.size());
     }
 
     @Test
@@ -692,7 +739,7 @@ public class AnonymizedDicomNotifierTest {
         assertNotSame(dataset, originals.get(0).getAttributes());
     }
 
-    /** A notifier as the importer makes one, with a set of its own for the failures it logs in full. */
+    /** A notifier as the importer makes one, with a failure log of its own. */
     private static AnonymizedDicomNotifier notifier(final AnonymizedDicomListener... listeners) {
         return notifier(new FailureLog(), listeners);
     }

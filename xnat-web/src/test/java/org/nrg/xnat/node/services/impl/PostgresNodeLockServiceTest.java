@@ -587,6 +587,23 @@ public class PostgresNodeLockServiceTest {
     }
 
     @Test
+    public void runOnceWhoseWorkThrowsLetsLaterRunsGoAhead() {
+        final PostgresNodeLockService a     = node("A");
+        final PostgresNodeLockService b     = node("B");
+        final Duration                cycle = Duration.ofMillis(300);
+
+        awaitCycleStart(cycle);
+        assertThatThrownBy(() -> a.runOnce(RUN, cycle, () -> {
+            throw new IllegalStateException("work failed");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("work failed");
+
+        // A gives the run lock back, so another node runs a later cycle, and so does A itself after that.
+        await().atMost(WAIT).until(() -> runLockHolders().isEmpty());
+        await().atMost(WAIT).until(() -> b.runOnce(RUN, cycle, NOTHING));
+        await().atMost(WAIT).until(() -> a.runOnce(RUN, cycle, NOTHING));
+    }
+
+    @Test
     public void crashedRunHolderDoesNotBlockLaterRuns() throws Exception {
         final PostgresNodeLockService a       = node("A");
         final PostgresNodeLockService b       = node("B");

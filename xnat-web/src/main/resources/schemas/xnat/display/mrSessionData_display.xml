@@ -163,7 +163,8 @@
 		<Content type="sql">COALESCE(@Field2, @Field1)</Content>
 	</DisplayField>
 	<DisplayField id="MR_SCAN_COUNT_AGG" header="Scans" searchable="true" data-type="string">
-		<DisplayFieldElement name="Field1" viewName="MR_SCAN_COUNT_AGG" viewColumn="TYPE_COUNT"/>
+		<DisplayFieldElement name="Field1" schema-element="xnat:mrSessionData.ID"/>
+		<Content type="sql">(SELECT TRIM(', ' FROM xs_a_concat(TYPE_COUNT || ', ')) FROM (SELECT (TYPE || '(' || COUNT(id) || ')') AS TYPE_COUNT FROM xnat_imageScanData WHERE image_session_id=@Field1 GROUP BY TYPE ORDER BY TYPE) _TYPES HAVING COUNT(*) &gt; 0)</Content>
 	<description>Aggregated Scan Counts</description>
 	</DisplayField>
 	<DisplayField id="WORKFLOW_STATUS" header="Process">

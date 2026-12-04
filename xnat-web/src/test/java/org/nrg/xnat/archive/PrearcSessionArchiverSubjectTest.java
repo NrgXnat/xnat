@@ -32,12 +32,14 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.startsWith;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -49,6 +51,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.nrg.xft.event.XftItemEventI.CREATE;
@@ -194,6 +197,57 @@ public class PrearcSessionArchiverSubjectTest {
         assertThrows(ServerException.class, () -> archiver(mock(XnatImagesessiondata.class)).fixSubject(event, true));
     }
 
+    @Test
+    public void aNewSubjectThatIsStoredKeepsItsIdAndFiresOneCreateEvent() throws Exception {
+        final XnatSubjectdata ours = subject(OURS);
+        subjectsById.when(() -> AutoXnatSubjectdata.getXnatSubjectdatasById(eq(OURS), any(), anyBoolean())).thenReturn(ours);
+        final XnatImagesessiondata src = mock(XnatImagesessiondata.class);
+
+        archiver(src).fixSubject(event, true);
+
+        verify(src).setSubjectId(OURS);
+        xdat.verify(() -> XDAT.triggerXftItemEvent(any(BaseElement.class), eq(CREATE)), times(1));
+    }
+
+    @Test
+    public void aSaveThatStoresNothingFailsTheArchiveWhenNoSubjectHasTheLabel() {
+        // The save reports no error, but neither the new ID nor any subject with the label is stored.
+        final XnatImagesessiondata src = mock(XnatImagesessiondata.class);
+
+        assertThrows(ServerException.class, () -> archiver(src).fixSubject(event, true));
+        verify(src, never()).setSubjectId(any());
+        xdat.verify(() -> XDAT.triggerXftItemEvent(any(BaseElement.class), eq(CREATE)), never());
+    }
+
+    @Test
+    public void aSaveThatStoresNothingFailsTheArchiveWhenOnlyItsOwnIdHasTheLabel() {
+        final XnatSubjectdata ours = subject(OURS);
+        subjects.when(() -> BaseXnatSubjectdata.GetSubjectByProjectIdentifier(eq(PROJECT), eq(LABEL), any(), anyBoolean())).thenReturn(ours);
+        final XnatImagesessiondata src = mock(XnatImagesessiondata.class);
+
+        assertThrows(ServerException.class, () -> archiver(src).fixSubject(event, true));
+        verify(src, never()).setSubjectId(any());
+        xdat.verify(() -> XDAT.triggerXftItemEvent(any(BaseElement.class), eq(CREATE)), never());
+    }
+
+    @Test
+    public void anArchiveInterruptedDuringTheRetryDelayEndsWithoutRetrying() throws Exception {
+        final AtomicInteger         saves         = new AtomicInteger();
+        final FutureTask<Exception> archive       = new FutureTask<>(() -> archive(saves));
+        final Thread                archiveThread = start(archive);
+        await().atMost(10, SECONDS).until(() -> sleepingInCall(archiveThread));
+
+        archiveThread.interrupt();
+        try {
+            final Exception failure = archive.get(2, SECONDS);
+            assertThat(failure, instanceOf(ServerException.class));
+            assertThat(failure.getMessage(), startsWith("Unable to save new subject"));
+        } catch (TimeoutException e) {
+            fail("The interrupted archive was still running 2 seconds later");
+        }
+        assertEquals("The interrupted archive saved the subject again", 1, saves.get());
+    }
+
     private void givenAnotherNodeCreatesTheSubjectFirst() {
         final XnatSubjectdata theirs = subject(THEIRS);
         subjects.when(() -> BaseXnatSubjectdata.GetSubjectByProjectIdentifierCaseInsensitive(eq(PROJECT), eq(LABEL), any(), anyBoolean())).thenReturn(null, theirs);
@@ -217,7 +271,14 @@ public class PrearcSessionArchiverSubjectTest {
 
     // Runs the whole archive up to the subject, with what comes before it mocked.
     private Exception archive() {
+        return archive(null);
+    }
+
+    // With saves, the subject is new and every save of it fails, counted in saves.
+    private Exception archive(final AtomicInteger saves) {
         try (final MockedStatic<BaseXnatSubjectdata> threadSubjects = mockStatic(BaseXnatSubjectdata.class);
+             final MockedStatic<SaveItemHelper> threadSaves = mockStatic(SaveItemHelper.class);
+             final MockedConstruction<XnatSubjectdata> threadNewSubjects = mockConstruction(XnatSubjectdata.class);
              final MockedStatic<XMLPathShortcuts> shortcuts = mockStatic(XMLPathShortcuts.class);
              final MockedStatic<BaseElement> elements = mockStatic(BaseElement.class);
              final MockedStatic<BaseXnatExperimentdata> experiments = mockStatic(BaseXnatExperimentdata.class);
@@ -225,7 +286,15 @@ public class PrearcSessionArchiverSubjectTest {
             final XnatImagesessiondata src    = mock(XnatImagesessiondata.class);
             final XnatSubjectdata      theirs = subject(THEIRS);
             when(src.getLabel()).thenReturn("SESS_01");
-            threadSubjects.when(() -> BaseXnatSubjectdata.GetSubjectByProjectIdentifierCaseInsensitive(eq(PROJECT), eq(LABEL), any(), anyBoolean())).thenReturn(theirs);
+            if (saves == null) {
+                threadSubjects.when(() -> BaseXnatSubjectdata.GetSubjectByProjectIdentifierCaseInsensitive(eq(PROJECT), eq(LABEL), any(), anyBoolean())).thenReturn(theirs);
+            } else {
+                threadSubjects.when(BaseXnatSubjectdata::CreateNewID).thenReturn(OURS);
+                threadSaves.when(() -> SaveItemHelper.authorizedSave(any(), any(), anyBoolean(), anyBoolean(), nullable(EventMetaI.class))).thenAnswer(invocation -> {
+                    saves.incrementAndGet();
+                    throw new SQLException("duplicate key value violates unique constraint");
+                });
+            }
             shortcuts.when(() -> XMLPathShortcuts.identifyUsableFields(any(), any(), anyBoolean())).thenReturn(new HashMap<>());
             elements.when(() -> BaseElement.GetGeneratedItem(any())).thenReturn(src);
             experiments.when(() -> BaseXnatExperimentdata.cleanValue(any())).thenCallRealMethod();
@@ -253,6 +322,13 @@ public class PrearcSessionArchiverSubjectTest {
         final Thread.State state = thread.getState();
         return (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING)
                && Arrays.stream(thread.getStackTrace()).anyMatch(frame -> frame.getMethodName().equals("getOrCreateSubject"));
+    }
+
+    private static boolean sleepingInCall(final Thread thread) {
+        final StackTraceElement[] frames = thread.getStackTrace();
+        return thread.getState() == Thread.State.TIMED_WAITING
+               && Arrays.stream(frames).anyMatch(frame -> frame.getClassName().equals(Thread.class.getName()) && frame.getMethodName().startsWith("sleep"))
+               && Arrays.stream(frames).anyMatch(frame -> frame.getClassName().equals(PrearcSessionArchiver.class.getName()) && frame.getMethodName().equals("call"));
     }
 
     private PrearcSessionArchiver archiver(final XnatImagesessiondata src) {

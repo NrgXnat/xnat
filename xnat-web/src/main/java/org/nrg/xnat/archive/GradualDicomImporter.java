@@ -576,7 +576,8 @@ public class GradualDicomImporter extends ImporterHandlerA {
 
     /**
      * The beans to tell about each stored instance, looked up once per import scope: this runs for every received
-     * instance, and the beans do not change while the server runs. A lookup that fails, such as for a listener bean
+     * instance, and the beans do not change while the server runs. A caller that sets no scope gets one per
+     * instance (see {@link #call}), and so a lookup per instance. A lookup that fails, such as for a listener bean
      * that cannot be created, is logged and leaves the import with no listeners: listeners observe, and must not be
      * able to stop instances being received.
      */
@@ -601,12 +602,15 @@ public class GradualDicomImporter extends ImporterHandlerA {
     }
 
     /**
-     * The listeners whose failure has been logged with its stack trace in this import scope, so one that fails for
-     * every instance of a large retrieve is not logged in full each time.
+     * The listener failures that have been logged with their stack trace since the server started, so a listener
+     * that fails for every instance is not logged in full each time. Not kept per import scope: a caller that sets
+     * no scope gets one per instance, and would get a stack trace per instance with it.
      */
     private static Set<String> reportedListenerFailures() {
-        return ImportScope.scoped("archive.anonymizedDicomListenerFailures", ConcurrentHashMap::<String>newKeySet);
+        return REPORTED_LISTENER_FAILURES;
     }
+
+    private static final Set<String> REPORTED_LISTENER_FAILURES = ConcurrentHashMap.newKeySet();
 
     /** What {@link #applyScripts} did with an instance. */
     private enum ScriptOutcome {

@@ -50,7 +50,9 @@ final class AnonymizedDicomNotifier {
     private final OriginalTags                  _originalTags;
 
     private DicomObjectI _original;
-    private String       _receivedAs;
+    private String       _receivedStudy;
+    private String       _receivedSeries;
+    private String       _receivedInstance;
     private DicomObjectI _readBack;
     private boolean      _readBackFailed;
 
@@ -64,9 +66,10 @@ final class AnonymizedDicomNotifier {
 
     /**
      * @param listeners        The listeners to tell.
-     * @param reportedFailures The class names of the listeners whose failure has been logged in full. Shared by the
-     *                         notifiers of one import, so a listener that fails for every instance of a large
-     *                         retrieve leaves one stack trace and then a line per instance.
+     * @param reportedFailures The failures that have been logged in full, each named by the listener's class and
+     *                         the exception's. The importer shares one set among all its notifiers for as long as
+     *                         the server runs, so a listener that fails for every instance leaves one stack trace
+     *                         and then a line per instance, however the instances were handed to the importer.
      * @param originalTags     What the listeners want of the received header, worked out once for the import with
      *                         {@link OriginalTags#of}.
      */
@@ -145,10 +148,11 @@ final class AnonymizedDicomNotifier {
             return;
         }
         try {
-            // Named here, not read from the copy: the listeners may not have asked for them, and the log of a failed
+            // Kept here, not read from the copy: the listeners may not have asked for them, and the log of a failed
             // read-back has to say which instance it was.
-            _receivedAs = String.format("study %s, series %s, SOP instance %s", received.getString(Tag.StudyInstanceUID),
-                                        received.getString(Tag.SeriesInstanceUID), received.getString(Tag.SOPInstanceUID));
+            _receivedStudy = received.getString(Tag.StudyInstanceUID);
+            _receivedSeries = received.getString(Tag.SeriesInstanceUID);
+            _receivedInstance = received.getString(Tag.SOPInstanceUID);
             final Attributes copy = new Attributes(received.bigEndian(), _originalTags._tags.length);
             for (final int tag : _originalTags._tags) {
                 if (received.contains(tag)) {
@@ -193,8 +197,8 @@ final class AnonymizedDicomNotifier {
             _readBack = new DicomObjectFactory.MizerDicomObject(stored, Tag.PixelData);
         } catch (MizerException | RuntimeException | StackOverflowError e) {
             _readBackFailed = true;
-            log.error("Unable to read back the header of {} after anonymizing it, so no listener is told about the instance received as {}",
-                      stored, _receivedAs, e);
+            log.error("Unable to read back the header of {} after anonymizing it, so no listener is told about the instance received as study {}, series {}, SOP instance {}",
+                      stored, _receivedStudy, _receivedSeries, _receivedInstance, e);
         }
     }
 
@@ -204,7 +208,9 @@ final class AnonymizedDicomNotifier {
      * again. That holds for an {@link Error} too, such as a class a plugin's listener cannot load or a stack it
      * overflowed. Only the JVM's own failures, such as running out of memory, are let through.
      * <p>
-     * A listener's failure is logged with its stack trace the first time and in one line after that. A listener that
+     * Every failure of a listener is logged in a line that names the instance by the identifiers it was stored under.
+     * The stack trace is logged the first time a listener fails with a given kind of exception, and not again until
+     * the server restarts. A listener that
      * is interrupted ends the round: the thread is being asked to stop, so the rest are not called and the interrupt
      * is left set for the caller.
      *
@@ -232,7 +238,7 @@ final class AnonymizedDicomNotifier {
                     if (e instanceof VirtualMachineError && !(e instanceof StackOverflowError)) {
                         throw (VirtualMachineError) e;
                     }
-                    logFailure(listener, session, e);
+                    logFailure(listener, anonymized, session, e);
                 }
             }
         } finally {
@@ -242,14 +248,29 @@ final class AnonymizedDicomNotifier {
         }
     }
 
-    private void logFailure(final AnonymizedDicomListener listener, final SessionData session, final Throwable failure) {
+    private void logFailure(final AnonymizedDicomListener listener, final DicomObjectI anonymized, final SessionData session, final Throwable failure) {
         final String name = listener.getClass().getName();
-        if (_reportedFailures.add(name)) {
-            log.error("The listener {} failed for an instance stored in session {} of project {}. If it fails again in this import, only the message is logged",
-                      name, session.getName(), session.getProject(), failure);
+        final String instance = storedAs(anonymized);
+        // By the kind of exception too: a listener that starts failing for a new reason gets a new stack trace.
+        if (_reportedFailures.add(name + ":" + failure.getClass().getName())) {
+            log.error("The listener {} failed for the instance stored as {} in session {} of project {}. Later failures of this kind are logged without the stack trace until the server restarts",
+                      name, instance, session.getName(), session.getProject(), failure);
         } else {
-            log.error("The listener {} failed again for an instance stored in session {} of project {}: {}",
-                      name, session.getName(), session.getProject(), failure.toString());
+            log.error("The listener {} failed again for the instance stored as {} in session {} of project {}: {}",
+                      name, instance, session.getName(), session.getProject(), failure.toString());
+        }
+    }
+
+    /**
+     * Names a stored instance for a log line, by the identifiers it has after anonymization: those are what it can be
+     * found by in the archive, and the ones it arrived with may be what a script was there to remove.
+     */
+    static String storedAs(final DicomObjectI anonymized) {
+        try {
+            return String.format("series %s, SOP instance %s", anonymized.getString(Tag.SeriesInstanceUID), anonymized.getString(Tag.SOPInstanceUID));
+        } catch (RuntimeException | StackOverflowError e) {
+            // Naming the instance must not be what loses the line about the listener.
+            return "an instance whose identifiers could not be read";
         }
     }
 }

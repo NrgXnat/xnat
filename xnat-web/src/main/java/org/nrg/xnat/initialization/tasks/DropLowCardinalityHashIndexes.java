@@ -80,7 +80,8 @@ public class DropLowCardinalityHashIndexes extends AbstractInitializingTask {
                 _template.execute((ConnectionCallback<Void>) connection -> drop(connection, index, Math.min(DROP_TIMEOUT_MILLIS, remaining)));
                 dropped.add(index);
             } catch (DataAccessException e) {
-                log.warn("Couldn't drop the hash index {}. It only slows inserts; the next start will try again.", index, e);
+                log.warn("Couldn't drop the hash index {}: {}. It only slows inserts; the next start will try again.", index, e.getMostSpecificCause().getMessage());
+                log.debug("Couldn't drop the hash index {}", index, e);
             }
         }
         if (!dropped.isEmpty()) {

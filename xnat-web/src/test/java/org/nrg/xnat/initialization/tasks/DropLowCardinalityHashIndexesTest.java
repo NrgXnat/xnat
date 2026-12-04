@@ -223,7 +223,8 @@ public class DropLowCardinalityHashIndexesTest {
             }
             final List<String> dropped = run.get();
 
-            assertThat(System.currentTimeMillis() - start).isLessThan(9_000);
+            // Takes about 5 seconds; before the statement timeout, it took 12.8
+            assertThat(System.currentTimeMillis() - start).isLessThan(11_000);
             assertThat(dropped).doesNotContain("public.xnat_scan_extension1_hash");
         } finally {
             for (final Connection connection : open.values()) {

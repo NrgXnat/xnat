@@ -17,12 +17,15 @@ import org.junit.Test;
 import org.mockito.MockedStatic;
 import org.nrg.xdat.XDAT;
 import org.nrg.xft.utils.predicates.ProjectAccessPredicate;
+import org.nrg.xnat.archive.Operation;
 import org.nrg.xnat.helpers.prearchive.PrearcUtils.PrearcStatus;
+import org.nrg.xnat.services.messaging.prearchive.PrearchiveOperationRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import java.io.File;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
@@ -32,10 +35,14 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.Assume.assumeTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 
 /**
- * {@link PrearcDatabase#setStatusIfCurrent} against a Testcontainers Postgres, on a table with the columns it uses.
+ * {@link PrearcDatabase#setStatusIfCurrent} and {@link PrearcUtils#queuePrearchiveOperationIfUnchanged} against a
+ * Testcontainers Postgres, on a table with the columns they use. JMS isn't sent: {@link XDAT} is mocked.
  */
 public class PrearcDatabaseSetStatusIfCurrentTest {
     private static final String TIMESTAMP = "20261201_000000000";
@@ -111,6 +118,38 @@ public class PrearcDatabaseSetStatusIfCurrentTest {
         insert("S1", null, PrearcStatus.RECEIVING);
         assertThat(PrearcDatabase.setStatusIfCurrent(session("S1", ProjectAccessPredicate.UNASSIGNED), PrearcStatus.RECEIVING, PrearcStatus.QUEUED_BUILDING)).isTrue();
         assertThat(template.queryForObject("SELECT status FROM xdat_search.prearchive WHERE project IS NULL", String.class)).isEqualTo("QUEUED_BUILDING");
+    }
+
+    @Test
+    public void aReceivingSessionIsQueuedOnlyOnce() throws Exception {
+        insert("S1", "P1", PrearcStatus.RECEIVING);
+
+        assertThat(PrearcUtils.queuePrearchiveOperationIfUnchanged(rebuild(PrearcStatus.RECEIVING))).isTrue();
+        assertThat(PrearcUtils.queuePrearchiveOperationIfUnchanged(rebuild(PrearcStatus.RECEIVING))).isFalse();
+        assertThat(status("P1")).isEqualTo("QUEUED_BUILDING");
+        xdat.verify(() -> XDAT.sendJmsRequest(any()), times(1));
+    }
+
+    @Test
+    public void aSessionThatIsAlreadyQueuedIsNotQueuedAgain() throws Exception {
+        insert("S1", "P1", PrearcStatus.QUEUED_BUILDING);
+
+        assertThat(PrearcUtils.queuePrearchiveOperationIfUnchanged(rebuild(PrearcStatus.QUEUED_BUILDING))).isFalse();
+        assertThat(status("P1")).isEqualTo("QUEUED_BUILDING");
+        xdat.verify(() -> XDAT.sendJmsRequest(any()), never());
+    }
+
+    @Test
+    public void aLockedSessionIsNotQueued() throws Exception {
+        insert("S1", "P1", PrearcStatus._BUILDING);
+
+        assertThat(PrearcUtils.queuePrearchiveOperationIfUnchanged(rebuild(PrearcStatus._BUILDING))).isFalse();
+        assertThat(status("P1")).isEqualTo("_BUILDING");
+        xdat.verify(() -> XDAT.sendJmsRequest(any()), never());
+    }
+
+    private static PrearchiveOperationRequest rebuild(final PrearcStatus status) {
+        return new PrearchiveOperationRequest("admin", Operation.Rebuild, session("S1", "P1").setStatus(status), new File("S1"));
     }
 
     private static SessionData session(final String folder, final String project) {

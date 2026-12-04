@@ -1398,13 +1398,15 @@ public class PrearcUtils {
     }
 
     /**
-     * As {@link #queuePrearchiveOperation(PrearchiveOperationRequest)}, but the session is queued only if its status
-     * is still the one in the request's session data, checked and changed in one statement. Of several callers racing
-     * to queue the same session, such as the session XML rebuilders on two nodes, only one queues it.
+     * As {@link #queuePrearchiveOperation(PrearchiveOperationRequest)}, which refuses a session that is already queued
+     * or locked, but the session is queued only if its status is still the one in the request's session data, checked
+     * and changed in one statement. Of several callers racing to queue the same session, such as the session XML
+     * rebuilders on two nodes, only one queues it.
      *
      * @param request The request to be queued.
      *
-     * @return true if the operation was queued, false if the session's status had changed.
+     * @return true if the operation was queued, false if the session was already queued or locked or its status had
+     *         changed.
      *
      * @throws Exception When an error occurs setting the prearchive session status or sending the JMS request.
      */
@@ -1412,6 +1414,11 @@ public class PrearcUtils {
         final SessionData  sessionData    = request.getSessionData();
         final Operation    operation      = request.getOperation();
         final PrearcStatus originalStatus = sessionData.getStatus();
+        if (originalStatus == null || originalStatus.toString().startsWith(PREFIX_QUEUED) || PrearcLockRecovery.isLockedStatus(originalStatus)) {
+            log.warn("Session {} has status {}, which is unknown, already queued, or in process; not queuing {}",
+                    sessionData.getSessionDataTriple(), originalStatus, operation);
+            return false;
+        }
         if (!PrearcDatabase.setStatusIfCurrent(sessionData, originalStatus, operation.getQueuedStatus())) {
             log.info("Session {} is no longer {}, so something else has queued or changed it; not queuing {}",
                     sessionData.getSessionDataTriple(), originalStatus, operation);

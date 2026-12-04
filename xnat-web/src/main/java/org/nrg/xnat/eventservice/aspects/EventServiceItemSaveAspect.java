@@ -320,10 +320,7 @@ public class EventServiceItemSaveAspect {
             if (save.failure != null) {
                 throw save.failure;
             }
-            log.error("Exception in EventServiceItemSaveAspect.processItemSaveTrigger() joinpoint.proceed(): " + joinPoint.toString()
-//                    + "item: " + item.toString()
-//                    + "user: " + user.toString()
-                    + "\n" + Arrays.toString(e.getStackTrace()));
+            log.error("Event Service handling failed around {}", joinPoint, e);
         }
         if (proceedingReturn == null) {
             proceedingReturn = save.proceed();
@@ -389,8 +386,8 @@ public class EventServiceItemSaveAspect {
         if (subject.getExperiments_experiment() != null) {
             for (XnatSubjectassessordataI sa : subject.getExperiments_experiment()) {
                 triggerSubjectAssessorCreate(sa, user);
-                if (sa instanceof XnatImageassessordataI) {
-                    triggerSessionCreate((XnatImagesessiondataI) sa, user);
+                if (sa instanceof XnatImagesessiondataI session) {
+                    triggerSessionCreate(session, user);
                 }
             }
         }

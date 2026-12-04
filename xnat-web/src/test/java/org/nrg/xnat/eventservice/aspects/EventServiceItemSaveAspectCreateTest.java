@@ -102,6 +102,16 @@ public class EventServiceItemSaveAspectCreateTest {
     }
 
     @Test
+    public void aNewSubjectReportsTheSessionsItCarries() throws Throwable {
+        final ItemI             subject = newSubject();
+        final XnatMrsessiondata session = mock(XnatMrsessiondata.class);
+        doReturn(List.of(mock(XnatImagescandataI.class))).when(session).getScans_scan();
+        doReturn(List.of(session)).when((XnatSubjectdata) subject).getExperiments_experiment();
+
+        assertEquals(List.of(SubjectEvent.class.getSimpleName(), SubjectAssessorEvent.class.getSimpleName(), SessionEvent.class.getSimpleName(), ScanEvent.class.getSimpleName()), save(subject, false));
+    }
+
+    @Test
     public void aNewImageAssessorSavedAsAStoredAssessorIsNotReportedAsCreated() throws Throwable {
         assertEquals(Collections.emptyList(), save(newImageAssessor(), true));
     }

@@ -85,7 +85,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -202,7 +201,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
             Attributes dataset = received.getDataset();
 
             // Before any processor: processors and scripts change the dataset in place.
-            final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(anonymizedDicomListeners(), reportedListenerFailures(), originalTagsWanted());
+            final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(anonymizedDicomListeners(), LISTENER_FAILURES, originalTagsWanted());
             notifier.keepOriginal(dataset);
 
             DicomObjectI dicomObject = new DicomObjectFactory.MizerDicomObject(dataset);
@@ -392,7 +391,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
             final File outputFile = getSafeFile(sessionFolder, scan, name, dataset,
                     Boolean.parseBoolean((String) _parameters.get(RENAME_PARAM)));
 
-            boolean scriptApplied = false;
+            ScriptOutcome scripts = ScriptOutcome.NOT_APPLIED;
             final PrearcUtils.PrearcFileLock lock;
             try {
                 // Because filenames can overlap across scans, we need to include the scan id. Because the prearchive
@@ -432,11 +431,10 @@ public class GradualDicomImporter extends ImporterHandlerA {
                         }
                         return result;
                     };
-                    final ScriptOutcome outcome = applyScripts(inMemory, session, isNew, outputFile);
-                    if (outcome == ScriptOutcome.REJECTED) {
+                    scripts = applyScripts(inMemory, session, isNew, outputFile);
+                    if (scripts == ScriptOutcome.REJECTED) {
                         return returnEmptyList();
                     }
-                    scriptApplied = outcome == ScriptOutcome.APPLIED;
                     // Write what the scripts left, re-read like every round above: a processor may give
                     // the wrapper a new dataset instead of editing this one.
                     dataset = toAnonymize.get().getAttributes();
@@ -458,13 +456,12 @@ public class GradualDicomImporter extends ImporterHandlerA {
                 }
 
                 if (toAnonymize == null) {
-                    final ScriptOutcome outcome = applyScripts(context -> _mizer.anonymize(outputFile, context), session, isNew, outputFile);
-                    if (outcome == ScriptOutcome.REJECTED) {
+                    scripts = applyScripts(context -> _mizer.anonymize(outputFile, context), session, isNew, outputFile);
+                    if (scripts == ScriptOutcome.REJECTED) {
                         return returnEmptyList();
                     }
-                    if (outcome == ScriptOutcome.APPLIED) {
+                    if (scripts == ScriptOutcome.APPLIED) {
                         // The script changed the file, not the dataset, so what was stored has to be read from it.
-                        scriptApplied = true;
                         notifier.readBack(outputFile);
                     }
                 }
@@ -478,7 +475,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
 
             // Told by call(), once this method has let go of the received object and every scratch file.
             final Attributes written = dataset;
-            final boolean anonymized = scriptApplied;
+            final boolean anonymized = scripts == ScriptOutcome.APPLIED;
             _tellListeners = () -> notifier.stored(written, anonymized, session, _parameters);
 
             return Collections.singletonList(_sessionUri);
@@ -587,7 +584,8 @@ public class GradualDicomImporter extends ImporterHandlerA {
                 final Map<String, AnonymizedDicomListener> listeners = XDAT.getContextService().getBeansOfType(AnonymizedDicomListener.class);
                 return listeners == null ? Collections.<AnonymizedDicomListener>emptyList() : List.copyOf(listeners.values());
             } catch (RuntimeException | LinkageError e) {
-                log.error("Unable to look up the listeners for anonymized DICOM instances, so none is told about this import", e);
+                LISTENER_FAILURES.error(log, "listener lookup", e,
+                                        "Unable to look up the listeners for anonymized DICOM instances, so none is told about the instance being received or the rest of its import");
                 return Collections.<AnonymizedDicomListener>emptyList();
             }
         });
@@ -598,19 +596,15 @@ public class GradualDicomImporter extends ImporterHandlerA {
      * depend on the instance, and this runs for every one received.
      */
     private static AnonymizedDicomNotifier.OriginalTags originalTagsWanted() {
-        return ImportScope.scoped("archive.anonymizedDicomListenerOriginalTags", () -> AnonymizedDicomNotifier.OriginalTags.of(anonymizedDicomListeners()));
+        return ImportScope.scoped("archive.anonymizedDicomListenerOriginalTags", () -> AnonymizedDicomNotifier.OriginalTags.of(anonymizedDicomListeners(), LISTENER_FAILURES));
     }
 
     /**
-     * The listener failures that have been logged with their stack trace since the server started, so a listener
-     * that fails for every instance is not logged in full each time. Not kept per import scope: a caller that sets
-     * no scope gets one per instance, and would get a stack trace per instance with it.
+     * Where what goes wrong with the listeners is logged, so one that fails for every instance is not logged in full
+     * each time. Not kept per import scope: a caller that sets no scope gets one per instance, and would get a
+     * stack trace per instance with it.
      */
-    private static Set<String> reportedListenerFailures() {
-        return REPORTED_LISTENER_FAILURES;
-    }
-
-    private static final Set<String> REPORTED_LISTENER_FAILURES = ConcurrentHashMap.newKeySet();
+    private static final AnonymizedDicomNotifier.FailureLog LISTENER_FAILURES = new AnonymizedDicomNotifier.FailureLog();
 
     /** What {@link #applyScripts} did with an instance. */
     private enum ScriptOutcome {

@@ -171,7 +171,7 @@ public class GradualDicomImporterListenerTest {
     public void aSiteScriptRunInMemoryIsReportedWithTheReceivedAndTheStoredIdentifiers() throws Exception {
         doReturn(true).when(anonUtils).isSiteWideScriptEnabled();
 
-        assertEquals(1, importer(new HashMap<>()).call().size());
+        assertEquals(1, importer().call().size());
 
         assertEquals(1, calls.size());
         final Call call = calls.get(0);
@@ -194,7 +194,7 @@ public class GradualDicomImporterListenerTest {
         final List<Integer> spooledWhileHeld = new ArrayList<>();
         whileTheInstanceIsHeld = () -> spooledWhileHeld.add(spooled(scratch));
 
-        importer(new HashMap<>()).call();
+        importer().call();
 
         assertEquals("the pixel data is spooled while the instance is imported", Collections.singletonList(1), spooledWhileHeld);
         assertEquals("and gone by the time the listeners run", Collections.singletonList(0), spooledWhenTold);
@@ -238,7 +238,7 @@ public class GradualDicomImporterListenerTest {
         doReturn(true).when(anonUtils).isSiteWideScriptEnabled();
         doReturn(Configuration.DISABLED_STRING).when(siteScript).getStatus();
 
-        importer(new HashMap<>()).call();
+        importer().call();
 
         assertEquals(1, calls.size());
         assertFalse(calls.get(0).scriptApplied);
@@ -254,7 +254,7 @@ public class GradualDicomImporterListenerTest {
             throw new NoClassDefFoundError("a class the listener needs");
         });
 
-        assertEquals(1, importer(new HashMap<>()).call().size());
+        assertEquals(1, importer().call().size());
 
         assertEquals("the other listener is still told", 1, calls.size());
         assertEquals(1, storedFiles().size());
@@ -265,7 +265,7 @@ public class GradualDicomImporterListenerTest {
         doReturn(true).when(anonUtils).isSiteWideScriptEnabled();
         Mockito.when(contextService.getBeansOfType(AnonymizedDicomListener.class)).thenThrow(new IllegalStateException("a listener bean that cannot be created"));
 
-        assertEquals(1, importer(new HashMap<>()).call().size());
+        assertEquals(1, importer().call().size());
 
         assertTrue(calls.isEmpty());
         assertEquals(1, storedFiles().size());
@@ -275,7 +275,7 @@ public class GradualDicomImporterListenerTest {
     public void anInstanceStoredWithNoScriptIsReportedAsNotAnonymized() throws Exception {
         doReturn(false).when(anonUtils).isSiteWideScriptEnabled();
 
-        importer(new HashMap<>()).call();
+        importer().call();
 
         assertEquals(1, calls.size());
         final Call call = calls.get(0);
@@ -315,7 +315,7 @@ public class GradualDicomImporterListenerTest {
         doReturn(true).when(anonUtils).isSiteWideScriptEnabled();
         sessionRowPreventsAnon = true;
 
-        importer(new HashMap<>()).call();
+        importer().call();
 
         assertEquals(1, calls.size());
         assertFalse(calls.get(0).scriptApplied);
@@ -327,7 +327,7 @@ public class GradualDicomImporterListenerTest {
         doReturn(true).when(anonUtils).isSiteWideScriptEnabled();
         doReturn(REJECTING_SCRIPT).when(siteScript).getContents();
 
-        assertTrue(importer(new HashMap<>()).call().isEmpty());
+        assertTrue(importer().call().isEmpty());
 
         assertTrue(calls.isEmpty());
         assertTrue("nothing is stored", storedFiles().isEmpty());
@@ -371,7 +371,7 @@ public class GradualDicomImporterListenerTest {
         doReturn(true).when(anonUtils).isSiteWideScriptEnabled();
         doReturn("version \"6.1\"\n(0020,000D := ((( not a script").when(siteScript).getContents();
 
-        assertThrows(ServerException.class, () -> importer(new HashMap<>()).call());
+        assertThrows(ServerException.class, () -> importer().call());
 
         assertTrue(calls.isEmpty());
     }
@@ -383,7 +383,7 @@ public class GradualDicomImporterListenerTest {
             throw new IllegalStateException("the listener's own failure");
         });
 
-        assertEquals(1, importer(new HashMap<>()).call().size());
+        assertEquals(1, importer().call().size());
 
         assertEquals("the other listener is still told", 1, calls.size());
         assertEquals(1, storedFiles().size());
@@ -394,9 +394,13 @@ public class GradualDicomImporterListenerTest {
         doReturn(true).when(anonUtils).isSiteWideScriptEnabled();
         listeners.clear();
 
-        assertEquals(1, importer(new HashMap<>()).call().size());
+        assertEquals(1, importer().call().size());
 
         assertNotEquals(receivedStudyUid, header(storedFile()).getString(Tag.StudyInstanceUID));
+    }
+
+    private GradualDicomImporter importer() throws Exception {
+        return importer(new HashMap<>());
     }
 
     private GradualDicomImporter importer(final Map<String, Object> parameters) throws Exception {

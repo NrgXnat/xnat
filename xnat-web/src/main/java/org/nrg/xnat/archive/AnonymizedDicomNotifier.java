@@ -20,16 +20,20 @@ import org.nrg.dicom.mizer.exceptions.MizerException;
 import org.nrg.dicom.mizer.objects.DicomObjectFactory;
 import org.nrg.dicom.mizer.objects.DicomObjectI;
 import org.nrg.xnat.helpers.prearchive.SessionData;
+import org.springframework.aop.support.AopUtils;
 
 import java.io.File;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /**
  * Tells the {@link AnonymizedDicomListener}s about one received instance: it keeps the header as it arrived and,
@@ -46,36 +50,28 @@ import java.util.TreeSet;
 @Slf4j
 final class AnonymizedDicomNotifier {
     private final List<AnonymizedDicomListener> _listeners;
-    private final Set<String>                   _reportedFailures;
+    private final FailureLog                    _failures;
     private final OriginalTags                  _originalTags;
 
+    /** Null when there is nothing to tell: no listener, a header that could not be kept, or a failed read-back. */
     private DicomObjectI _original;
     private String       _receivedStudy;
     private String       _receivedSeries;
     private String       _receivedInstance;
     private DicomObjectI _readBack;
-    private boolean      _readBackFailed;
-
-    AnonymizedDicomNotifier(final Collection<? extends AnonymizedDicomListener> listeners) {
-        this(listeners, new HashSet<>());
-    }
-
-    AnonymizedDicomNotifier(final Collection<? extends AnonymizedDicomListener> listeners, final Set<String> reportedFailures) {
-        this(listeners, reportedFailures, OriginalTags.of(listeners));
-    }
 
     /**
      * @param listeners        The listeners to tell.
-     * @param reportedFailures The failures that have been logged in full, each named by the listener's class and
-     *                         the exception's. The importer shares one set among all its notifiers for as long as
-     *                         the server runs, so a listener that fails for every instance leaves one stack trace
-     *                         and then a line per instance, however the instances were handed to the importer.
+     * @param failures         Where the listeners' failures are logged. The importer shares one among all its
+     *                         notifiers for as long as the server runs, so a listener that fails for every
+     *                         instance leaves a stack trace an hour and a line per instance, however the instances
+     *                         were handed to the importer.
      * @param originalTags     What the listeners want of the received header, worked out once for the import with
      *                         {@link OriginalTags#of}.
      */
-    AnonymizedDicomNotifier(final Collection<? extends AnonymizedDicomListener> listeners, final Set<String> reportedFailures, final OriginalTags originalTags) {
+    AnonymizedDicomNotifier(final Collection<? extends AnonymizedDicomListener> listeners, final FailureLog failures, final OriginalTags originalTags) {
         _listeners = listeners == null ? Collections.emptyList() : List.copyOf(listeners);
-        _reportedFailures = reportedFailures;
+        _failures = failures;
         _originalTags = originalTags;
     }
 
@@ -93,7 +89,7 @@ final class AnonymizedDicomNotifier {
          * Asks each listener what it wants. A listener that fails to answer is logged and adds nothing; it is still
          * called for each instance, with what the others asked for.
          */
-        static OriginalTags of(final Collection<? extends AnonymizedDicomListener> listeners) {
+        static OriginalTags of(final Collection<? extends AnonymizedDicomListener> listeners, final FailureLog failures) {
             // Always: without them the strings kept could not be decoded, nor the dates and times read, the way
             // they arrived.
             final Set<Integer> tags = new TreeSet<>(Arrays.asList(Tag.SpecificCharacterSet, Tag.TimezoneOffsetFromUTC));
@@ -117,11 +113,10 @@ final class AnonymizedDicomNotifier {
                         }
                         // Whatever it is, as for a listener that fails when it is told: one written in another
                         // language can throw a checked exception here, and none of this may stop an import.
-                        if (e instanceof VirtualMachineError && !(e instanceof StackOverflowError)) {
-                            throw (VirtualMachineError) e;
-                        }
-                        log.error("The listener {} could not say which elements of a received header it wants, so none is kept on its account",
-                                  listener.getClass().getName(), e);
+                        rethrowIfJvmError(e);
+                        failures.error(log, nameOf(listener), e,
+                                       "The listener {} could not say which elements of a received header it wants, so none is kept on its account",
+                                       nameOf(listener));
                     }
                 }
             }
@@ -196,7 +191,9 @@ final class AnonymizedDicomNotifier {
         try {
             _readBack = new DicomObjectFactory.MizerDicomObject(stored, Tag.PixelData);
         } catch (MizerException | RuntimeException | StackOverflowError e) {
-            _readBackFailed = true;
+            _original = null;
+            // By the identifiers it arrived with, though a script may have been there to remove them: there is no
+            // stored header to name it by, and without them nobody could tell which instance no listener heard of.
             log.error("Unable to read back the header of {} after anonymizing it, so no listener is told about the instance received as study {}, series {}, SOP instance {}",
                       stored, _receivedStudy, _receivedSeries, _receivedInstance, e);
         }
@@ -208,11 +205,9 @@ final class AnonymizedDicomNotifier {
      * again. That holds for an {@link Error} too, such as a class a plugin's listener cannot load or a stack it
      * overflowed. Only the JVM's own failures, such as running out of memory, are let through.
      * <p>
-     * Every failure of a listener is logged in a line that names the instance by the identifiers it was stored under.
-     * The stack trace is logged the first time a listener fails with a given kind of exception, and not again until
-     * the server restarts. A listener that
-     * is interrupted ends the round: the thread is being asked to stop, so the rest are not called and the interrupt
-     * is left set for the caller.
+     * Every failure of a listener is logged in a line that names the instance by the identifiers it was stored under,
+     * and with its stack trace as often as {@link FailureLog} allows. A listener that is interrupted ends the round:
+     * the thread is being asked to stop, so the rest are not called and the interrupt is left set for the caller.
      *
      * @param written       The dataset the importer wrote. Ignored when {@link #readBack} read the stored header.
      * @param scriptApplied Whether at least one anonymization script ran on the instance.
@@ -220,7 +215,7 @@ final class AnonymizedDicomNotifier {
      * @param parameters    The parameters of the import request.
      */
     void stored(final Attributes written, final boolean scriptApplied, final SessionData session, final Map<String, Object> parameters) {
-        if (_original == null || _readBackFailed) {
+        if (_original == null) {
             return;
         }
         final DicomObjectI anonymized = _readBack != null ? _readBack : new DicomObjectFactory.MizerDicomObject(written);
@@ -232,13 +227,13 @@ final class AnonymizedDicomNotifier {
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     log.warn("Interrupted in the listener {} for an instance stored in session {} of project {}, so the listeners after it are not told",
-                             listener.getClass().getName(), session.getName(), session.getProject());
+                             nameOf(listener), session.getName(), session.getProject());
                     break;
                 } catch (Throwable e) {
-                    if (e instanceof VirtualMachineError && !(e instanceof StackOverflowError)) {
-                        throw (VirtualMachineError) e;
-                    }
-                    logFailure(listener, anonymized, session, e);
+                    rethrowIfJvmError(e);
+                    _failures.error(log, nameOf(listener), e,
+                                    "The listener {} failed for the instance stored as {} in session {} of project {}",
+                                    nameOf(listener), storedAs(anonymized), session.getName(), session.getProject());
                 }
             }
         } finally {
@@ -248,16 +243,13 @@ final class AnonymizedDicomNotifier {
         }
     }
 
-    private void logFailure(final AnonymizedDicomListener listener, final DicomObjectI anonymized, final SessionData session, final Throwable failure) {
-        final String name = listener.getClass().getName();
-        final String instance = storedAs(anonymized);
-        // By the kind of exception too: a listener that starts failing for a new reason gets a new stack trace.
-        if (_reportedFailures.add(name + ":" + failure.getClass().getName())) {
-            log.error("The listener {} failed for the instance stored as {} in session {} of project {}. Later failures of this kind are logged without the stack trace until the server restarts",
-                      name, instance, session.getName(), session.getProject(), failure);
-        } else {
-            log.error("The listener {} failed again for the instance stored as {} in session {} of project {}: {}",
-                      name, instance, session.getName(), session.getProject(), failure.toString());
+    /**
+     * Lets an error of the JVM itself, such as running out of memory, go on to the importer's caller. A stack overflow
+     * is the listener's own, and is not one of them.
+     */
+    private static void rethrowIfJvmError(final Throwable e) {
+        if (e instanceof VirtualMachineError && !(e instanceof StackOverflowError)) {
+            throw (VirtualMachineError) e;
         }
     }
 
@@ -271,6 +263,96 @@ final class AnonymizedDicomNotifier {
         } catch (RuntimeException | StackOverflowError e) {
             // Naming the instance must not be what loses the line about the listener.
             return "an instance whose identifiers could not be read";
+        }
+    }
+
+    /**
+     * Names a listener for a log line by the class that was written, not by the proxy Spring may have wrapped it in:
+     * proxies of the same interfaces share one class, whose name says nothing.
+     */
+    static String nameOf(final AnonymizedDicomListener listener) {
+        try {
+            return AopUtils.getTargetClass(listener).getName();
+        } catch (RuntimeException e) {
+            return listener.getClass().getName();
+        }
+    }
+
+    /**
+     * Logs what goes wrong with listeners. Every failure gets a line. The stack trace goes with the first failure of
+     * a kind and then at most once an hour: a listener can fail for every instance of a large retrieve, and a trace
+     * for each would bury the log. A kind is the source, the exception's class and its root cause's class, and the
+     * line without a trace names the root cause, so a listener that starts failing for another reason shows it at
+     * once. The hour is there so that a failure that goes on for days still has a trace in whatever log is kept.
+     * <p>
+     * One is shared for as long as the server runs. Sharing it for one import scope would not do: a caller that sets
+     * no scope gets a scope, and so a trace, for every instance.
+     */
+    static final class FailureLog {
+        private static final long TRACE_EVERY_NANOS = TimeUnit.HOURS.toNanos(1);
+
+        private final ConcurrentMap<String, Long> _lastTraced = new ConcurrentHashMap<>();
+        private final LongSupplier                _nanoClock;
+
+        FailureLog() {
+            this(System::nanoTime);
+        }
+
+        FailureLog(final LongSupplier nanoClock) {
+            _nanoClock = nanoClock;
+        }
+
+        /**
+         * @param logger  The logger of the class reporting the failure.
+         * @param source  What failed, such as a listener's class name.
+         * @param failure What it threw.
+         * @param message What happened, as a logging pattern with no closing period.
+         * @param args    The pattern's arguments.
+         */
+        void error(final org.slf4j.Logger logger, final String source, final Throwable failure, final String message, final Object... args) {
+            final Throwable root    = rootOf(failure);
+            final String    kind    = source + ":" + failure.getClass().getName() + (root == failure ? "" : ">" + root.getClass().getName());
+            final Object[]  andLast = Arrays.copyOf(args, args.length + 1);
+            if (traceDue(kind)) {
+                andLast[args.length] = failure;
+                logger.error(message + ". Failures of this kind are logged without the stack trace for the next hour", andLast);
+            } else {
+                andLast[args.length] = describe(failure);
+                logger.error(message + ": {}", andLast);
+            }
+        }
+
+        /** The kinds of failure that have been logged with a stack trace. */
+        Set<String> traced() {
+            return _lastTraced.keySet();
+        }
+
+        private boolean traceDue(final String kind) {
+            final long      now = _nanoClock.getAsLong();
+            final boolean[] due = {false};
+            _lastTraced.compute(kind, (key, last) -> {
+                if (last == null || now - last >= TRACE_EVERY_NANOS) {
+                    due[0] = true;
+                    return now;
+                }
+                return last;
+            });
+            return due[0];
+        }
+
+        /** The failure in one line, with the root cause when it has one: a wrapper's own message rarely says why. */
+        static String describe(final Throwable failure) {
+            final Throwable root = rootOf(failure);
+            return root == failure ? String.valueOf(failure) : failure + ", caused by " + root;
+        }
+
+        private static Throwable rootOf(final Throwable failure) {
+            Throwable root = failure;
+            // Bounded: a chain of causes can be made to loop.
+            for (int depth = 0; depth < 32 && root.getCause() != null && root.getCause() != root; depth++) {
+                root = root.getCause();
+            }
+            return root;
         }
     }
 }

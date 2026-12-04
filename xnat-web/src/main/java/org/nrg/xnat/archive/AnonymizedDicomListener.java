@@ -39,12 +39,12 @@ public interface AnonymizedDicomListener {
      * identifiers that say which instance this is.
      * <p>
      * Only top-level elements can be asked for. A tag that names a sequence, pixel data or other bulk data is left
-     * out, and so is a tag the instance does not have. This interface does not offer what is
-     * inside a sequence, or pixel data, and nothing else offers them both before and after anonymization: an archive
-     * processor can read them in the received instance, but never sees the stored one. Private elements are not offered
-     * either, and a private tag is left out: a private element's tag depends on the block the instance reserved for
-     * its creator, so it cannot be named ahead of the instance. The Specific Character Set and the Timezone Offset From UTC are kept
-     * whatever is asked for, so that what is kept reads as it arrived.
+     * out, and so is a tag the instance does not have. This interface does not offer what is inside a sequence, or
+     * pixel data, and nothing else offers them both before and after anonymization: an archive processor can read
+     * them in the received instance, but never sees the stored one. Private elements are not offered either, and a
+     * private tag is left out: a private element's tag depends on the block the instance reserved for its creator,
+     * so it cannot be named ahead of the instance. The Specific Character Set and the Timezone Offset From UTC are
+     * kept whatever is asked for, so that what is kept reads as it arrived.
      * <p>
      * All the listeners of a server are given the same <b>original</b>, which holds what any of them asked for. So a
      * listener may find elements in it that it did not ask for, and must not take one's absence to mean anything.

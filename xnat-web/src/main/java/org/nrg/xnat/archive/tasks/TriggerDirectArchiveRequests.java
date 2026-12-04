@@ -24,12 +24,15 @@ public class TriggerDirectArchiveRequests extends AbstractRunOnceTask {
 
     /**
      * Every node also completes its own pending merge workflows, outside the lock: they are tracked only on the node
-     * that did the merge.
+     * that did the merge. It does this even when the trigger fails.
      */
     @Override
     protected void runTask() {
-        super.runTask();
-        directArchiveSessionService.completePendingMergeWorkflows();
+        try {
+            super.runTask();
+        } finally {
+            directArchiveSessionService.completePendingMergeWorkflows();
+        }
     }
 
     @Override

@@ -102,6 +102,7 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
     // Advisory locks are per database, so only lock sessions on this database are nodes that could take over.
     private static final String SQL_OTHER_NODES          = "SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE ? AND datname = current_database() AND pid <> pg_backend_pid()";
     private static final String SQL_CURRENT_CYCLE        = "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000 / ?)::bigint";
+    private static final String PAUSED_UNTIL_CONNECTED   = "Until it's open, this node elects no leaders and skips run-once tasks, such as the prearchive session rebuilder and the direct-archive trigger.";
 
     private final String                     _nodeId;
     private final boolean                    _enabled;
@@ -184,7 +185,7 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
             return;
         }
         if (!_enabled) {
-            log.warn("Node locks are disabled by {}=false on node {}: no lock connection will be opened and leaders will elect themselves only on the primary node", PROPERTY_ENABLED, _nodeId);
+            log.warn("Node locks are disabled by {}=false on node {}: no lock connection will be opened, and leaders and run-once tasks will be limited to the primary node", PROPERTY_ENABLED, _nodeId);
             return;
         }
         try {
@@ -200,7 +201,7 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
             if (!isUnreachableDatabase(cause)) {
                 throw new NrgServiceRuntimeException(NrgServiceError.ConfigurationError, "Could not open the node lock connection for node " + _nodeId + " with driver " + _settings.getDriverClassName() + " and URL " + urlForMessages() + ". XNAT can't run node locks without it. Fix the datasource configuration, or set " + PROPERTY_ENABLED + "=false to start without node locks: " + cause.getMessage(), cause);
             }
-            log.warn("Node locks on node {}: could not open the lock connection ({}), will retry on every tick. No leader on this node can be elected until it opens.", _nodeId, cause.getMessage());
+            log.warn("Node locks on node {}: could not open the lock connection ({}), will retry on every tick. {}", _nodeId, cause.getMessage(), PAUSED_UNTIL_CONNECTED);
         }
         _tickExecutor.scheduleWithFixedDelay(this::tick, _tickInterval.toMillis(), _tickInterval.toMillis(), TimeUnit.MILLISECONDS);
     }
@@ -393,7 +394,7 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
             try {
                 openConnection();
             } catch (SQLException e) {
-                log.warn("Node locks on node {}: lock connection could not be opened ({}), will retry on the next tick", _nodeId, e.getMessage());
+                log.warn("Node locks on node {}: lock connection could not be opened ({}), will retry on the next tick. {}", _nodeId, e.getMessage(), PAUSED_UNTIL_CONNECTED);
                 return null;
             }
             if (_closed.get()) {
@@ -755,7 +756,7 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
         if (!_connected.compareAndSet(true, false)) {
             return;
         }
-        log.warn("Node locks on node {}: lock connection lost ({})", _nodeId, reason);
+        log.warn("Node locks on node {}: lock connection lost ({}). {}", _nodeId, reason, PAUSED_UNTIL_CONNECTED);
         final Connection connection = _connection;
         _connection = null;
         abortQuietly(connection);

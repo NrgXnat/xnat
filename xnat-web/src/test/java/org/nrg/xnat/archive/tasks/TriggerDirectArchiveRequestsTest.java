@@ -23,9 +23,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.Duration;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
@@ -86,6 +88,19 @@ public class TriggerDirectArchiveRequestsTest {
         when(nodeLockService.runOnce(anyString(), any(Duration.class), any(Runnable.class))).thenReturn(false);
 
         task().run();
+
+        verify(directArchiveSessionService).completePendingMergeWorkflows();
+    }
+
+    @Test
+    public void completesThisNodesMergeWorkflowsWhenTheTriggerFails() {
+        when(nodeLockService.runOnce(anyString(), any(Duration.class), any(Runnable.class))).thenAnswer(invocation -> {
+            invocation.getArgument(2, Runnable.class).run();
+            return true;
+        });
+        doThrow(new IllegalStateException("trigger failed")).when(directArchiveSessionService).triggerArchive();
+
+        assertThatThrownBy(() -> task().run()).hasMessage("trigger failed");
 
         verify(directArchiveSessionService).completePendingMergeWorkflows();
     }

@@ -274,7 +274,7 @@ public class AnonymizedDicomNotifierTest {
     }
 
     @Test
-    public void aListenerThatKeepsFailingIsRememberedAcrossTheInstancesOfOneImport() throws Exception {
+    public void aListenerThatKeepsFailingIsRememberedAcrossInstances() throws Exception {
         final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new IllegalStateException("down");
         };
@@ -286,7 +286,37 @@ public class AnonymizedDicomNotifierTest {
             notifier.stored(dataset, false, session, parameters);
         }
 
-        assertEquals(Collections.singleton(failing.getClass().getName()), reported);
+        assertEquals(Collections.singleton(failing.getClass().getName() + ":" + IllegalStateException.class.getName()), reported);
+    }
+
+    @Test
+    public void aListenerThatFailsForANewReasonIsRememberedForThatReasonToo() throws Exception {
+        final boolean[] first = {true};
+        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+            if (first[0]) {
+                first[0] = false;
+                throw new IllegalStateException("down");
+            }
+            throw new UnsupportedOperationException("something else");
+        };
+        final Set<String> reported = new HashSet<>();
+        for (int instance = 0; instance < 3; instance++) {
+            final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(Collections.singletonList(failing), reported);
+            final Attributes dataset = readHeader(FIXTURE);
+            notifier.keepOriginal(dataset);
+            notifier.stored(dataset, false, session, parameters);
+        }
+
+        assertEquals(2, reported.size());
+    }
+
+    @Test
+    public void aFailedInstanceIsNamedByTheIdentifiersItWasStoredUnder() throws Exception {
+        final Attributes stored = readHeader(FIXTURE);
+        stored.setString(Tag.SeriesInstanceUID, VR.UI, "2.25.1");
+        stored.setString(Tag.SOPInstanceUID, VR.UI, "2.25.2");
+
+        assertEquals("series 2.25.1, SOP instance 2.25.2", AnonymizedDicomNotifier.storedAs(new DicomObjectFactory.MizerDicomObject(stored)));
     }
 
     @Test

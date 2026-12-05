@@ -135,7 +135,8 @@
 		<DisplayFieldElement name="Field1" schema-element="xnat:ctSessionData/UID"/>
 	</DisplayField>
 	<DisplayField id="CT_SCAN_COUNT_AGG" header="Scans" searchable="true" data-type="string">
-		<DisplayFieldElement name="Field1" viewName="CT_SCAN_COUNT_AGG" viewColumn="TYPE_COUNT"/>
+		<DisplayFieldElement name="Field1" schema-element="xnat:ctSessionData.ID"/>
+		<Content type="sql">(SELECT TRIM(', ' FROM xs_a_concat(TYPE_COUNT || ', ')) FROM (SELECT (TYPE || '(' || COUNT(id) || ')') AS TYPE_COUNT FROM xnat_imageScanData WHERE image_session_id=@Field1 GROUP BY TYPE ORDER BY TYPE) _TYPES HAVING COUNT(*) &gt; 0)</Content>
 		<description>Aggregated Scan Counts</description>
 	</DisplayField>
 	<DisplayField id="SCAN_COUNT_TYPE" header="Scan Count By Type" visible="true" searchable="true" data-type="integer" xsi:type="SubQueryField">

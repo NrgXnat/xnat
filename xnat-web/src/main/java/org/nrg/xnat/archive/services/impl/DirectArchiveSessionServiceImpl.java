@@ -512,9 +512,10 @@ public class DirectArchiveSessionServiceImpl implements DirectArchiveSessionServ
 
     @Override
     public synchronized void triggerArchive() {
-        // This method only runs on node assigned the direct archive task, and it is synchronized, so it cannot overlap
-        // itself. A session could still be sent into building/archiving twice if additional files were received after
-        // the build started, and this will be handled by sending the later files to the prearchive
+        // This method runs on one node at a time, under the direct archive trigger's run-once lock, and it is
+        // synchronized, so it cannot overlap itself. A session could still be sent into building/archiving twice if
+        // additional files were received after the build started, and this will be handled by sending the later files
+        // to the prearchive
         List<SessionData> sessions = directArchiveSessionHibernateService.findReadyForArchive();
         if(sessions != null) {
             for (SessionData session : sessions) {
@@ -533,9 +534,6 @@ public class DirectArchiveSessionServiceImpl implements DirectArchiveSessionServ
                 }
             }
         }
-
-        // Complete any merge workflows whose timeout has expired with no new files arriving
-        completePendingMergeWorkflows();
     }
 
     @Override
@@ -1051,14 +1049,15 @@ public class DirectArchiveSessionServiceImpl implements DirectArchiveSessionServ
 
     /**
      * Check for merge workflows that should be completed because no new files have arrived
-     * within the timeout period. Called periodically from {@link #triggerArchive()}.
+     * within the timeout period. Called periodically on every node by the direct archive trigger.
      *
      * For each tracked experiment:
      * 1. Skip if the timeout hasn't elapsed since the last merge
      * 2. Skip if there's still a RECEIVING DirectArchiveSession for this study (files still arriving)
      * 3. Otherwise, find the open Merge workflow and set it to Complete
      */
-    private void completePendingMergeWorkflows() {
+    @Override
+    public synchronized void completePendingMergeWorkflows() {
         if (pendingMergeCompletions.isEmpty()) {
             return;
         }

@@ -55,7 +55,9 @@ var XNAT = getObject(XNAT);
         setMinimized(activities[minimized]);
     };
 
-    activityTab.start = function (title, statusListenerId, callbackPath, timeout) {
+    // statusPath is where to poll for the status, for a plugin that reports it with its own endpoint. Without it, the
+    // tab polls /xapi/event_tracking/{statusListenerId}.
+    activityTab.start = function (title, statusListenerId, callbackPath, timeout, statusPath) {
         if (!callbackPath) {
             callbackPath = 'XNAT.app.activityTab.populateArchivalDetails';
         }
@@ -71,7 +73,8 @@ var XNAT = getObject(XNAT);
             divId: 'key' + key,
             detailsTag: 'div#activity-details-' + key,
             callbackPath: callbackPath,
-            timeout: timeout
+            timeout: timeout,
+            statusPath: statusPath
         };
         activities[processes][key] = item;
         saveActivities(activities);
@@ -166,7 +169,7 @@ var XNAT = getObject(XNAT);
             detailsTag = item.detailsTag,
             itemDivId = '#' + item.divId;
         XNAT.xhr.getJSON({
-            url: XNAT.url.restUrl('/xapi/event_tracking/' + statusListenerId),
+            url: XNAT.url.restUrl(item.statusPath || '/xapi/event_tracking/' + statusListenerId),
             success: function(respDat) {
                 var succeeded = null;
                 var queued = false;

@@ -72,7 +72,8 @@ public interface AnonymizedDicomListener {
      * its own or a study remapping, and the flag stays false. A listener that needs to know whether an identifier
      * changed compares it in the two headers.
      * <p>
-     * Both objects are for reading header elements only. Either may be partial: when the importer expects no script
+     * Both objects are for reading header elements only, and both are read-only: a listener that tries to change
+     * either gets an {@link UnsupportedOperationException}. Either may be partial: when the importer expects no script
      * it reads no further than the elements its identifier needs to place the instance, which with the identifiers
      * XNAT provides include the Study and Series Instance UIDs. <b>original</b> holds only the top-level elements
      * the listeners asked for with {@link #originalTags()}, and never a sequence, pixel data or other bulk data.
@@ -104,10 +105,12 @@ public interface AnonymizedDicomListener {
      *                      that the listeners asked for with {@link #originalTags()}. Read-only.
      * @param anonymized    The header as it was stored. When <b>scriptApplied</b> is false, the elements it shares
      *                      with <b>original</b> differ by what an archive processor changed and by the sender's AE
-     *                      title, which the importer records in the file meta information. One difference from the
-     *                      file: when the site compresses large instances as they are stored, the file's transfer
-     *                      syntax may be the compressed one while this header, unless it was read back from the file,
-     *                      still names the one the instance was written in.
+     *                      title, which the importer records in the file meta information. Read-only. One
+     *                      difference from the file: when the site compresses large instances as they are stored,
+     *                      this header, unless it was read back from the file, is the one from before the
+     *                      compression. The file then names the compressed transfer syntax and, for a color image,
+     *                      may have another Photometric Interpretation, such as YBR_RCT where this header says RGB,
+     *                      and another Planar Configuration.
      * @param scriptApplied Whether at least one anonymization script ran on the instance.
      * @param session       The prearchive or direct-archive session the instance was stored in. Not to be changed.
      * @param parameters    The parameters of the import request. Read-only.

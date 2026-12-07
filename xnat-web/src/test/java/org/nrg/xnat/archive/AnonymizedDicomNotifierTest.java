@@ -489,6 +489,104 @@ public class AnonymizedDicomNotifierTest {
     }
 
     @Test
+    public void whatOneListenerTriesToChangeInTheStoredHeaderDoesNotReachTheNext() throws Exception {
+        final AnonymizedDicomListener meddling = (original, anonymized, scriptApplied, sessionData, params) ->
+                assertThrows(UnsupportedOperationException.class, () -> anonymized.getAttributes().setString(Tag.StudyInstanceUID, VR.UI, "9.9.9"));
+        final Recorder recorder = new Recorder();
+        storeUnchanged(notifier(meddling, recorder), readHeader(FIXTURE));
+
+        assertEquals(1, recorder.calls.size());
+        assertEquals(receivedStudyUid, recorder.calls.get(0).anonymizedStudyUid);
+    }
+
+    @Test
+    public void theStoredHeaderReadBackFromTheFileIsReadOnlyToo() throws Exception {
+        final List<String> seen = new ArrayList<>();
+        final AnonymizedDicomListener meddling = (original, anonymized, scriptApplied, sessionData, params) -> {
+            seen.add(anonymized.getString(Tag.StudyInstanceUID));
+            assertThrows(UnsupportedOperationException.class, () -> anonymized.getAttributes().setString(Tag.StudyInstanceUID, VR.UI, "9.9.9"));
+            // Inside a sequence item as well.
+            assertThrows(UnsupportedOperationException.class, () -> anonymized.getAttributes().getNestedDataset(Tag.DeidentificationMethodCodeSequence).setString(Tag.CodeValue, VR.SH, "0"));
+        };
+        final Recorder recorder = new Recorder();
+        final AnonymizedDicomNotifier notifier = notifier(meddling, recorder);
+        final File stored = new File(folder.getRoot(), "readonly.dcm");
+        try (ReceivedDicomObject received = ReceivedDicomObject.read(new FileInputStream(FIXTURE), null, ORDINARY_LAST_TAG, false)) {
+            final Attributes dataset = received.getDataset();
+            notifier.keepOriginal(dataset);
+            received.write(dataset, stored, "test");
+            assertSuccess(mizer.anonymize(stored, context()));
+            notifier.readBack(stored);
+            notifier.stored(dataset, true, session, parameters);
+        }
+
+        assertEquals(1, seen.size());
+        assertEquals(1, recorder.calls.size());
+        assertEquals(seen.get(0), recorder.calls.get(0).anonymizedStudyUid);
+    }
+
+    @Test
+    public void anErrorWhileAFailureIsDescribedIsStillLoggedAndDoesNotEscape() throws Throwable {
+        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+            throw new IllegalStateException("down") {
+                @Override
+                public synchronized Throwable getCause() {
+                    throw new AssertionError("no cause for you");
+                }
+            };
+        };
+        final Recorder recorder = new Recorder();
+
+        final List<ILoggingEvent> errors = errorsLoggedBy(() -> storeUnchanged(notifier(failing, recorder), readHeader(FIXTURE)));
+
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0).getFormattedMessage(), errors.get(0).getFormattedMessage().contains("could not be described"));
+        assertEquals("the listener after the failing one is still told", 1, recorder.calls.size());
+    }
+
+    @Test
+    public void runningOutOfMemoryWhileAFailureIsDescribedIsNotHidden() throws Exception {
+        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+            throw new IllegalStateException("down") {
+                @Override
+                public synchronized Throwable getCause() {
+                    throw new OutOfMemoryError("test");
+                }
+            };
+        };
+
+        assertThrows(OutOfMemoryError.class, () -> storeUnchanged(notifier(failing), readHeader(FIXTURE)));
+    }
+
+    @Test
+    public void anErrorWhileTheInstanceIsNamedDoesNotEscape() {
+        final DicomObjectI unreadable = Mockito.mock(DicomObjectI.class);
+        Mockito.when(unreadable.getString(Tag.SeriesInstanceUID)).thenThrow(new AssertionError("closed"));
+
+        assertEquals("an instance whose identifiers could not be read", AnonymizedDicomNotifier.storedAs(unreadable));
+    }
+
+    @Test
+    public void bulkDataThatAPartialReadLoadedAsBytesIsLeftOutEvenWhenItIsAskedFor() throws Exception {
+        final int overlayData = 0x60023000;
+        final int[] bulk = {Tag.RedPaletteColorLookupTableData, overlayData, Tag.EncapsulatedDocument};
+        final List<Attributes> seen = new ArrayList<>();
+        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) -> seen.add(original.getAttributes());
+        final Attributes dataset = readHeader(FIXTURE);
+        dataset.setBytes(Tag.RedPaletteColorLookupTableData, VR.OW, new byte[4096]);
+        dataset.setBytes(overlayData, VR.OB, new byte[512]);
+        dataset.setBytes(Tag.EncapsulatedDocument, VR.OB, new byte[512]);
+        storeUnchanged(notifier(wanting(new int[]{Tag.StudyInstanceUID, bulk[0], bulk[1], bulk[2], Tag.Rows}, record)), dataset);
+
+        assertEquals(1, seen.size());
+        for (final int tag : bulk) {
+            assertFalse(TagUtils.toString(tag) + " is bulk data, and is not kept", seen.get(0).contains(tag));
+        }
+        assertEquals(receivedStudyUid, seen.get(0).getString(Tag.StudyInstanceUID));
+        assertTrue("an ordinary binary element is kept", seen.get(0).contains(Tag.Rows));
+    }
+
+    @Test
     public void aFailedReadBackTellsNoListenerRatherThanGivingItTheHeaderFromBeforeTheScript() throws Exception {
         final Recorder recorder = new Recorder();
         final AnonymizedDicomNotifier notifier = notifier(recorder);

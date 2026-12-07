@@ -15,8 +15,8 @@ import org.dcm4che3.data.BulkData;
 import org.dcm4che3.data.Fragments;
 import org.dcm4che3.data.Tag;
 import org.dcm4che3.data.VR;
+import org.dcm4che3.io.BulkDataDescriptor;
 import org.dcm4che3.util.TagUtils;
-import org.nrg.dicom.mizer.exceptions.MizerException;
 import org.nrg.dicom.mizer.objects.DicomObjectFactory;
 import org.nrg.dicom.mizer.objects.DicomObjectI;
 import org.nrg.xnat.helpers.prearchive.SessionData;
@@ -158,17 +158,20 @@ final class AnonymizedDicomNotifier {
             // A listener observes. Reading still works on a read-only dataset; a change fails in the listener.
             copy.setReadOnly();
             _original = new DicomObjectFactory.MizerDicomObject(copy);
-        } catch (Exception | StackOverflowError e) {
+        } catch (Throwable e) {
+            rethrowIfJvmError(e);
             log.error("Unable to keep the header of an instance as it was received, so no listener is told about it", e);
         }
     }
 
     private static void keep(final Attributes copy, final int tag, final VR vr, final Object value) {
-        // Not pixel data either, in any form. Encapsulated, its fragments are a list the copy would share with the
-        // dataset, and marking the copy read-only would close that list to the importer as well. Native, it is a
-        // reference into a spool file that is gone by the time a listener could follow it.
+        // Not bulk data either, in any form. Encapsulated pixel data's fragments are a list the copy would share with
+        // the dataset, and marking the copy read-only would close that list to the importer as well. Spooled, bulk
+        // data is a reference into a file that is gone by the time a listener could follow it. And a partial read
+        // loads what bulk data lies before its last tag, such as a palette's lookup tables or an overlay, as plain
+        // bytes, so the value's type does not tell: the tag does, by the list dcm4che spools from.
         if (vr != VR.SQ && !(value instanceof Fragments) && !(value instanceof BulkData)
-            && tag != Tag.PixelData && tag != Tag.FloatPixelData && tag != Tag.DoubleFloatPixelData) {
+            && !BulkDataDescriptor.DEFAULT.isBulkData(Collections.emptyList(), null, tag, vr, 0)) {
             copy.setValue(tag, vr, value);
         }
     }
@@ -191,7 +194,8 @@ final class AnonymizedDicomNotifier {
         }
         try {
             _readBack = new DicomObjectFactory.MizerDicomObject(stored, Tag.PixelData);
-        } catch (MizerException | RuntimeException | StackOverflowError e) {
+        } catch (Throwable e) {
+            rethrowIfJvmError(e);
             _original = null;
             // By the identifiers it arrived with, though a script may have been there to remove them: there is no
             // stored header to name it by, and without them nobody could tell which instance no listener heard of.
@@ -210,7 +214,8 @@ final class AnonymizedDicomNotifier {
      * and with its stack trace as often as {@link FailureLog} allows. A listener that is interrupted ends the round:
      * the thread is being asked to stop, so the rest are not called and the interrupt is left set for the caller.
      *
-     * @param written       The dataset the importer wrote. Ignored when {@link #readBack} read the stored header.
+     * @param written       The dataset the importer wrote, which is marked read-only here and so must not be
+     *                      changed afterwards. Ignored when {@link #readBack} read the stored header.
      * @param scriptApplied Whether at least one anonymization script ran on the instance.
      * @param session       The session the instance was stored in.
      * @param parameters    The parameters of the import request.
@@ -222,6 +227,9 @@ final class AnonymizedDicomNotifier {
         final DicomObjectI anonymized = _readBack != null ? _readBack : new DicomObjectFactory.MizerDicomObject(written);
         final Map<String, Object> readOnly = Collections.unmodifiableMap(parameters);
         try {
+            // Read-only like the original: every listener is given this one object, so a change one of them made
+            // would be what the next one read. The importer is done with the dataset by now.
+            anonymized.getAttributes().setReadOnly();
             for (final AnonymizedDicomListener listener : _listeners) {
                 try {
                     listener.afterAnonymization(_original, anonymized, scriptApplied, session, readOnly);
@@ -262,8 +270,9 @@ final class AnonymizedDicomNotifier {
     static String storedAs(final DicomObjectI anonymized) {
         try {
             return String.format("series %s, SOP instance %s", anonymized.getString(Tag.SeriesInstanceUID), anonymized.getString(Tag.SOPInstanceUID));
-        } catch (RuntimeException | StackOverflowError e) {
+        } catch (Throwable e) {
             // Naming the instance must not be what loses the line about the listener.
+            rethrowIfJvmError(e);
             return "an instance whose identifiers could not be read";
         }
     }
@@ -275,7 +284,8 @@ final class AnonymizedDicomNotifier {
     static String nameOf(final AnonymizedDicomListener listener) {
         try {
             return AopUtils.getTargetClass(listener).getName();
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
+            rethrowIfJvmError(e);
             return listener.getClass().getName();
         }
     }
@@ -324,9 +334,11 @@ final class AnonymizedDicomNotifier {
                     andLast[args.length] = describe(failure);
                     logger.error(message + ": {}", andLast);
                 }
-            } catch (RuntimeException | StackOverflowError unreadable) {
-                // An exception can fail when asked for its cause or its message. Every caller is in a catch block
-                // that must not throw, so the failure is logged by its class, which cannot.
+            } catch (Throwable unreadable) {
+                // An exception can fail when asked for its cause or its message, and with an Error as readily as
+                // with an exception. Every caller is in a catch block that must not throw, so the failure is logged
+                // by its class, which cannot. Only the JVM's own errors go on, as from a listener.
+                rethrowIfJvmError(unreadable);
                 andLast[args.length] = failure.getClass().getName() + ", which could not be described";
                 logger.error(message + ": {}", andLast);
             }

@@ -65,16 +65,31 @@ import java.util.function.BooleanSupplier;
  * Lock keys are {@code pg_try_advisory_lock(0x584E, hashtext(name))} in the two-int keyspace, so they can't collide
  * with the single-bigint {@code hashtext} keys other XNAT code already uses.
  * <p>
- * With the kill switch {@link NodeLockService#PROPERTY_ENABLED} off, no connection is opened and a leader leads if
- * and only if this node is the primary node, which is the behavior before this service existed.
+ * A <b>run-once</b> run takes two more locks on the same connection. {@link #RUN_KEY_SPACE} with the name is held
+ * while the work runs, so no other node starts it meanwhile. {@link #CYCLE_KEY_SPACE} with the name, the cycle
+ * length and the cycle number marks the cycle as taken; this node keeps it until it takes a later cycle of the same
+ * name, so the other nodes skip the rest of the cycle. The node also remembers the cycle it took, because Postgres
+ * grants a lock again to the session that already holds it.
+ * <p>
+ * With the kill switch {@link NodeLockService#PROPERTY_ENABLED} off, no connection is opened, and a leader leads and
+ * run-once work runs if and only if this node is the primary node, which is the behavior before this service
+ * existed.
  */
 @Slf4j
 public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
     /**
-     * The first int of every advisory lock key this service takes ("XN"). It appears as {@code classid} 22606 in
-     * {@code pg_locks}.
+     * The first int of every leader lock key ("XN"). It appears as {@code classid} 22606 in {@code pg_locks}.
      */
     public static final int      KEY_SPACE               = 0x584E;
+    /**
+     * The first int of the lock held while run-once work runs ("XR"), {@code classid} 22610 in {@code pg_locks}.
+     */
+    public static final int      RUN_KEY_SPACE           = 0x5852;
+    /**
+     * The first int of the lock that marks a run-once cycle as taken ("XC"), {@code classid} 22595 in
+     * {@code pg_locks}.
+     */
+    public static final int      CYCLE_KEY_SPACE         = 0x5843;
     public static final String   APPLICATION_NAME_PREFIX = "xnat-locks:";
     public static final Duration DEFAULT_TICK_INTERVAL   = Duration.ofSeconds(10);
     public static final Duration DEFAULT_CHECK_TIMEOUT   = Duration.ofSeconds(5);
@@ -86,6 +101,8 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
     private static final String SQL_HELD_KEYS            = "SELECT objid FROM pg_locks WHERE locktype = 'advisory' AND classid = ?::oid AND objsubid = 2 AND pid = pg_backend_pid() AND granted";
     // Advisory locks are per database, so only lock sessions on this database are nodes that could take over.
     private static final String SQL_OTHER_NODES          = "SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE ? AND datname = current_database() AND pid <> pg_backend_pid()";
+    private static final String SQL_CURRENT_CYCLE        = "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000 / ?)::bigint";
+    private static final String PAUSED_UNTIL_CONNECTED   = "Until it's open, this node elects no leaders and skips run-once tasks, such as the prearchive session rebuilder and the direct-archive trigger.";
 
     private final String                     _nodeId;
     private final boolean                    _enabled;
@@ -96,6 +113,7 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
     private final int                        _maxTimeouts;
 
     private final Map<String, Leader> _leaders = new ConcurrentHashMap<>();
+    private final Map<String, Run>    _runs    = new ConcurrentHashMap<>();
 
     private final ExecutorService          _lockExecutor;
     private final ScheduledExecutorService _tickExecutor;
@@ -167,7 +185,7 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
             return;
         }
         if (!_enabled) {
-            log.warn("Node locks are disabled by {}=false on node {}: no lock connection will be opened and leaders will elect themselves only on the primary node", PROPERTY_ENABLED, _nodeId);
+            log.warn("Node locks are disabled by {}=false on node {}: no lock connection will be opened, and leaders and run-once tasks will be limited to the primary node", PROPERTY_ENABLED, _nodeId);
             return;
         }
         try {
@@ -183,7 +201,7 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
             if (!isUnreachableDatabase(cause)) {
                 throw new NrgServiceRuntimeException(NrgServiceError.ConfigurationError, "Could not open the node lock connection for node " + _nodeId + " with driver " + _settings.getDriverClassName() + " and URL " + urlForMessages() + ". XNAT can't run node locks without it. Fix the datasource configuration, or set " + PROPERTY_ENABLED + "=false to start without node locks: " + cause.getMessage(), cause);
             }
-            log.warn("Node locks on node {}: could not open the lock connection ({}), will retry on every tick. No leader on this node can be elected until it opens.", _nodeId, cause.getMessage());
+            log.warn("Node locks on node {}: could not open the lock connection ({}), will retry on every tick. {}", _nodeId, cause.getMessage(), PAUSED_UNTIL_CONNECTED);
         }
         _tickExecutor.scheduleWithFixedDelay(this::tick, _tickInterval.toMillis(), _tickInterval.toMillis(), TimeUnit.MILLISECONDS);
     }
@@ -236,6 +254,55 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
             }
         }
         return leader;
+    }
+
+    @Override
+    public boolean runOnce(final String name, final Duration cycle, final Runnable work) {
+        if (StringUtils.isBlank(name)) {
+            throw new IllegalArgumentException("A run-once lock needs a name");
+        }
+        if (cycle == null || cycle.toMillis() <= 0) {
+            throw new IllegalArgumentException("A run-once lock needs a cycle of at least a millisecond");
+        }
+        if (work == null) {
+            throw new IllegalArgumentException("A run-once lock needs work to run");
+        }
+        final Run run = _runs.computeIfAbsent(name, ignored -> new Run());
+        if (!run.running.compareAndSet(false, true)) {
+            log.debug("Run-once \"{}\": already running on node {}, skipping", name, _nodeId);
+            return false;
+        }
+        try {
+            if (!_enabled) {
+                if (!_primaryNode.getAsBoolean()) {
+                    return false;
+                }
+                work.run();
+                return true;
+            }
+            boolean ran = false;
+            try {
+                final Long taken = onLockThread("run once \"" + name + "\"", () -> claimOnLockThread(name, run, cycle.toMillis()), null);
+                if (taken == null) {
+                    return false;
+                }
+                ran = true;
+                log.debug("Run-once \"{}\": node {} runs cycle {}", name, _nodeId, taken);
+                work.run();
+                return true;
+            } finally {
+                // Queued even when the claim timed out: a claim that completes after this call gave up on it still
+                // holds its locks, and must give them back.
+                final boolean workRan = ran;
+                try {
+                    _lockExecutor.execute(() -> releaseOnLockThread(name, run, workRan));
+                } catch (RejectedExecutionException ignored) {
+                    // Closing, and closing the connection releases the lock.
+                }
+            }
+        } finally {
+            run.running.set(false);
+        }
     }
 
     /**
@@ -327,7 +394,7 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
             try {
                 openConnection();
             } catch (SQLException e) {
-                log.warn("Node locks on node {}: lock connection could not be opened ({}), will retry on the next tick", _nodeId, e.getMessage());
+                log.warn("Node locks on node {}: lock connection could not be opened ({}), will retry on the next tick. {}", _nodeId, e.getMessage(), PAUSED_UNTIL_CONNECTED);
                 return null;
             }
             if (_closed.get()) {
@@ -453,10 +520,116 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
     }
 
     private void unlock(final Connection connection, final Leader leader) throws SQLException {
+        unlock(connection, KEY_SPACE, leader._key);
+    }
+
+    private static void unlock(final Connection connection, final int keySpace, final int key) throws SQLException {
         try (final PreparedStatement statement = connection.prepareStatement(SQL_UNLOCK)) {
-            statement.setInt(1, KEY_SPACE);
-            statement.setInt(2, leader._key);
+            statement.setInt(1, keySpace);
+            statement.setInt(2, key);
             statement.execute();
+        }
+    }
+
+    /**
+     * Takes the run lock and the current cycle's lock for a run-once name. Returns the cycle number, or {@code null}
+     * when this node mustn't run: another node is running the work or has taken this cycle, this node has already
+     * run this cycle, or the lock connection isn't open.
+     */
+    private Long claimOnLockThread(final String name, final Run run, final long cycleMillis) throws SQLException {
+        if (_connection == null) {
+            log.debug("Run-once \"{}\": skipped on node {}, the lock connection isn't open", name, _nodeId);
+            return null;
+        }
+        return runSql("run once \"" + name + "\"", connection -> {
+            final Integer runKey = tryLock(connection, RUN_KEY_SPACE, name);
+            if (runKey == null) {
+                log.debug("Run-once \"{}\": skipped on node {}, another node is running it", name, _nodeId);
+                return null;
+            }
+            // Read under the run lock. A node lets go of a cycle it ran only while it holds the run lock for a later
+            // one, so the cycle read here can't be one that another node has run and let go of meanwhile.
+            final long    cycle          = currentCycle(connection, cycleMillis);
+            final String  cycleName      = name + ":" + cycleMillis + ":" + cycle;
+            final boolean sameConnection = run.connection == connection;
+            if (sameConnection && cycleName.equals(run.cycleName)) {
+                unlock(connection, RUN_KEY_SPACE, runKey);
+                log.debug("Run-once \"{}\": node {} has already run cycle {}", name, _nodeId, cycle);
+                return null;
+            }
+            final Integer cycleKey = tryLock(connection, CYCLE_KEY_SPACE, cycleName);
+            if (cycleKey == null) {
+                unlock(connection, RUN_KEY_SPACE, runKey);
+                log.debug("Run-once \"{}\": skipped cycle {} on node {}, another node has run it", name, cycle, _nodeId);
+                return null;
+            }
+            if (sameConnection && run.cycleKey != null) {
+                unlock(connection, CYCLE_KEY_SPACE, run.cycleKey);
+            }
+            run.connection = connection;
+            run.runKey     = runKey;
+            run.cycleKey   = cycleKey;
+            run.cycleName  = cycleName;
+            return cycle;
+        });
+    }
+
+    /**
+     * Releases the run lock after a claim. When the work didn't run because the caller stopped waiting for the
+     * claim, the cycle lock is released too, so the cycle can still be run.
+     */
+    private void releaseOnLockThread(final String name, final Run run, final boolean workRan) {
+        final Integer runKey   = run.runKey;
+        final Integer cycleKey = run.cycleKey;
+        run.runKey = null;
+        if (runKey != null && !workRan) {
+            run.cycleKey  = null;
+            run.cycleName = null;
+        }
+        if (runKey == null || _connection == null || _connection != run.connection) {
+            // Never taken, or taken on a connection that is gone and took the locks with it.
+            return;
+        }
+        try {
+            runSql("release run once \"" + name + "\"", connection -> {
+                unlock(connection, RUN_KEY_SPACE, runKey);
+                if (!workRan) {
+                    unlock(connection, CYCLE_KEY_SPACE, cycleKey);
+                    log.debug("Run-once \"{}\": node {} gave back a cycle its caller stopped waiting for", name, _nodeId);
+                }
+                return null;
+            });
+        } catch (SQLException e) {
+            log.debug("Run-once \"{}\": couldn't release on node {}, the lost connection released it", name, _nodeId, e);
+        }
+    }
+
+    private static long currentCycle(final Connection connection, final long cycleMillis) throws SQLException {
+        try (final PreparedStatement statement = connection.prepareStatement(SQL_CURRENT_CYCLE)) {
+            statement.setLong(1, cycleMillis);
+            try (final ResultSet results = statement.executeQuery()) {
+                if (!results.next()) {
+                    throw new SQLException("The current cycle query returned no row");
+                }
+                return results.getLong(1);
+            }
+        }
+    }
+
+    /**
+     * Tries the advisory lock for the key space and name, and returns its second int when granted.
+     */
+    private static Integer tryLock(final Connection connection, final int keySpace, final String name) throws SQLException {
+        try (final PreparedStatement statement = connection.prepareStatement(SQL_TRY_LOCK)) {
+            statement.setInt(1, keySpace);
+            statement.setString(2, name);
+            statement.setString(3, name);
+            try (final ResultSet results = statement.executeQuery()) {
+                if (!results.next()) {
+                    throw new SQLException("pg_try_advisory_lock returned no row");
+                }
+                return results.getBoolean(1) ? results.getInt(2) : null;
+            }
         }
     }
 
@@ -583,7 +756,7 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
         if (!_connected.compareAndSet(true, false)) {
             return;
         }
-        log.warn("Node locks on node {}: lock connection lost ({})", _nodeId, reason);
+        log.warn("Node locks on node {}: lock connection lost ({}). {}", _nodeId, reason, PAUSED_UNTIL_CONNECTED);
         final Connection connection = _connection;
         _connection = null;
         abortQuietly(connection);
@@ -726,5 +899,16 @@ public class PostgresNodeLockService implements NodeLockService, AutoCloseable {
         public String toString() {
             return "NodeLeader{" + _name + " on " + _nodeId + (_leader ? ", leader}" : "}");
         }
+    }
+
+    /**
+     * This node's state for one run-once name. Everything but {@code running} is only touched on the lock thread.
+     */
+    private static class Run {
+        private final AtomicBoolean running = new AtomicBoolean();
+        private Connection connection;
+        private Integer    runKey;
+        private Integer    cycleKey;
+        private String     cycleName;
     }
 }

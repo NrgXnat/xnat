@@ -13,7 +13,11 @@ import java.util.List;
 
 /**
  * The Interface XnatTaskExecutionResolverI.
+ *
+ * @deprecated Execution resolvers decide where {@link XnatTask} tasks run, and those are deprecated. Kept for
+ * plugins for now, and will be removed in a later release.
  */
+@Deprecated
 public interface XnatTaskExecutionResolverI {
 	
 	/**

@@ -1,5 +1,5 @@
 /*
- * web: org.nrg.xnat.archive.AnonymizedDicomListener
+ * web: org.nrg.xnat.archive.StoredDicomInstanceListener
  * XNAT http://www.xnat.org
  * Copyright (c) 2005-2026, Washington University School of Medicine and Howard Hughes Medical Institute
  * All Rights Reserved
@@ -32,9 +32,9 @@ import java.util.Map;
  * <p>
  * One bean is called from every thread that is receiving, at the same time, so an implementation must be thread-safe.
  */
-public interface AnonymizedDicomListener {
+public interface StoredDicomInstanceListener {
     /**
-     * The elements of the header as it was received that this listener wants in <b>original</b>. The importer keeps
+     * The elements of the header as it was received that this listener wants in <b>received</b>. The importer keeps
      * only what its listeners ask for, because it keeps it for every instance it receives: by default the three
      * identifiers that say which instance this is.
      * <p>
@@ -46,7 +46,7 @@ public interface AnonymizedDicomListener {
      * so it cannot be named ahead of the instance. The Specific Character Set and the Timezone Offset From UTC are
      * kept whatever is asked for, so that what is kept reads as it arrived.
      * <p>
-     * All the listeners of a server are given the same <b>original</b>, which holds what any of them asked for. So a
+     * All the listeners of a server are given the same <b>received</b>, which holds what any of them asked for. So a
      * listener may find elements in it that it did not ask for, and must not take one's absence to mean anything.
      * <p>
      * This is not asked with an instance in hand, so the answer must not depend on one. It is asked once for an
@@ -57,7 +57,7 @@ public interface AnonymizedDicomListener {
      *
      * @return The tags wanted. Never null.
      */
-    default int[] originalTags() {
+    default int[] receivedTags() {
         return new int[]{Tag.StudyInstanceUID, Tag.SeriesInstanceUID, Tag.SOPInstanceUID};
     }
 
@@ -75,12 +75,12 @@ public interface AnonymizedDicomListener {
      * Both objects are for reading header elements only, and both are read-only: a listener that tries to change
      * either gets an {@link UnsupportedOperationException}. Either may be partial: when the importer expects no script
      * it reads no further than the elements its identifier needs to place the instance, which with the identifiers
-     * XNAT provides include the Study and Series Instance UIDs. <b>original</b> holds only the top-level elements
-     * the listeners asked for with {@link #originalTags()}, and never a sequence, pixel data or other bulk data.
-     * <b>anonymized</b> is not narrowed in that way: it has every element that was read, with its sequences, and when it was
+     * XNAT provides include the Study and Series Instance UIDs. <b>received</b> holds only the top-level elements
+     * the listeners asked for with {@link #receivedTags()}, and never a sequence, pixel data or other bulk data.
+     * <b>stored</b> is not narrowed in that way: it has every element that was read, with its sequences, and when it was
      * read back from the stored file it stops before the pixel data and has no bulk data elements. So an element
-     * that is in <b>anonymized</b> and not in <b>original</b> was not necessarily added: it may not have been asked
-     * for, or be a sequence. An element that is in <b>original</b> and not in <b>anonymized</b> was removed by a
+     * that is in <b>stored</b> and not in <b>received</b> was not necessarily added: it may not have been asked
+     * for, or be a sequence. An element that is in <b>received</b> and not in <b>stored</b> was removed by a
      * script or a processor, unless it is a bulk data element or lies past the end of a partial header.
      * <p>
      * Bulk data such as pixel data is not loaded, and must not be read through these objects: by the time of the call
@@ -101,10 +101,10 @@ public interface AnonymizedDicomListener {
      * it are not called and the error goes on to the importer's caller.</li>
      * </ul>
      *
-     * @param original      The elements of the header as it was received, before any archive processor or script,
-     *                      that the listeners asked for with {@link #originalTags()}. Read-only.
-     * @param anonymized    The header as it was stored. When <b>scriptApplied</b> is false, the elements it shares
-     *                      with <b>original</b> differ by what an archive processor changed and by the sender's AE
+     * @param received      The elements of the header as it was received, before any archive processor or script,
+     *                      that the listeners asked for with {@link #receivedTags()}. Read-only.
+     * @param stored      The header as it was stored. When <b>scriptApplied</b> is false, the elements it shares
+     *                      with <b>received</b> differ by what an archive processor changed and by the sender's AE
      *                      title, which the importer records in the file meta information. Read-only. One
      *                      difference from the file: when the site compresses large instances as they are stored,
      *                      this header, unless it was read back from the file, is the one from before the
@@ -117,6 +117,6 @@ public interface AnonymizedDicomListener {
      *
      * @throws Exception When the listener fails. The importer logs it and carries on.
      */
-    void afterAnonymization(DicomObjectI original, DicomObjectI anonymized, boolean scriptApplied,
+    void instanceStored(DicomObjectI received, DicomObjectI stored, boolean scriptApplied,
                             SessionData session, Map<String, Object> parameters) throws Exception;
 }

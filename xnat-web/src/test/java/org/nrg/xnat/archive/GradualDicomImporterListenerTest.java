@@ -64,7 +64,7 @@ import static org.mockito.Mockito.mock;
 
 /**
  * Runs the importer itself, with the prearchive database and the Spring context stood in for, to check when it tells an
- * {@link AnonymizedDicomListener} about an instance and what it gives it on each of the importer's paths.
+ * {@link StoredDicomInstanceListener} about an instance and what it gives it on each of the importer's paths.
  */
 public class GradualDicomImporterListenerTest {
     private static final File FIXTURE = Paths.get("src", "test", "resources", "dicom", "1.MR.head_DHead.4.1.20061214.091206.156000.1632817982.dcm").toFile();
@@ -85,7 +85,7 @@ public class GradualDicomImporterListenerTest {
 
     private final List<MockedStatic<?>> statics   = new ArrayList<>();
     private final List<Call>            calls     = new ArrayList<>();
-    private final List<AnonymizedDicomListener> listeners = new ArrayList<>();
+    private final List<StoredDicomInstanceListener> listeners = new ArrayList<>();
 
     private ContextService                  contextService;
     private ArchiveProcessorInstanceService processorInstances;
@@ -111,9 +111,9 @@ public class GradualDicomImporterListenerTest {
         processorInstances = mock(ArchiveProcessorInstanceService.class);
         contextService     = mock(ContextService.class);
         doReturn(Collections.emptyMap()).when(contextService).getBeansOfType(any());
-        Mockito.when(contextService.getBeansOfType(AnonymizedDicomListener.class)).thenAnswer(invocation -> {
+        Mockito.when(contextService.getBeansOfType(StoredDicomInstanceListener.class)).thenAnswer(invocation -> {
             // In registration order, as Spring returns them.
-            final Map<String, AnonymizedDicomListener> beans = new LinkedHashMap<>();
+            final Map<String, StoredDicomInstanceListener> beans = new LinkedHashMap<>();
             listeners.forEach(listener -> beans.put("listener" + beans.size(), listener));
             return beans;
         });
@@ -263,7 +263,7 @@ public class GradualDicomImporterListenerTest {
     @Test
     public void aFailedLookupOfTheListenersDoesNotFailTheImport() throws Exception {
         doReturn(true).when(anonUtils).isSiteWideScriptEnabled();
-        Mockito.when(contextService.getBeansOfType(AnonymizedDicomListener.class)).thenThrow(new IllegalStateException("a listener bean that cannot be created"));
+        Mockito.when(contextService.getBeansOfType(StoredDicomInstanceListener.class)).thenThrow(new IllegalStateException("a listener bean that cannot be created"));
 
         assertEquals(1, importer().call().size());
 

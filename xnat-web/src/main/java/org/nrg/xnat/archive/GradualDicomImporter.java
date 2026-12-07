@@ -201,8 +201,8 @@ public class GradualDicomImporter extends ImporterHandlerA {
             Attributes dataset = received.getDataset();
 
             // Before any processor: processors and scripts change the dataset in place.
-            final AnonymizedDicomNotifier notifier = new AnonymizedDicomNotifier(anonymizedDicomListeners(), LISTENER_FAILURES, originalTagsWanted());
-            notifier.keepOriginal(dataset);
+            final StoredDicomInstanceNotifier notifier = new StoredDicomInstanceNotifier(storedDicomInstanceListeners(), LISTENER_FAILURES, receivedTagsWanted());
+            notifier.keepReceived(dataset);
 
             DicomObjectI dicomObject = new DicomObjectFactory.MizerDicomObject(dataset);
             processedObjects.add(dicomObject);
@@ -578,15 +578,15 @@ public class GradualDicomImporter extends ImporterHandlerA {
      * that cannot be created, is logged and leaves the import with no listeners: listeners observe, and must not be
      * able to stop instances being received.
      */
-    private static List<AnonymizedDicomListener> anonymizedDicomListeners() {
-        return ImportScope.scoped("archive.anonymizedDicomListeners", () -> {
+    private static List<StoredDicomInstanceListener> storedDicomInstanceListeners() {
+        return ImportScope.scoped("archive.storedDicomInstanceListeners", () -> {
             try {
-                final Map<String, AnonymizedDicomListener> listeners = XDAT.getContextService().getBeansOfType(AnonymizedDicomListener.class);
-                return listeners == null ? Collections.<AnonymizedDicomListener>emptyList() : List.copyOf(listeners.values());
+                final Map<String, StoredDicomInstanceListener> listeners = XDAT.getContextService().getBeansOfType(StoredDicomInstanceListener.class);
+                return listeners == null ? Collections.<StoredDicomInstanceListener>emptyList() : List.copyOf(listeners.values());
             } catch (RuntimeException | LinkageError e) {
                 LISTENER_FAILURES.error(log, "listener lookup", e,
                                         "Unable to look up the listeners for anonymized DICOM instances, so none is told about the instance being received or the rest of its import");
-                return Collections.<AnonymizedDicomListener>emptyList();
+                return Collections.<StoredDicomInstanceListener>emptyList();
             }
         });
     }
@@ -595,8 +595,8 @@ public class GradualDicomImporter extends ImporterHandlerA {
      * What the listeners want kept of each received header, asked of them once per import scope: the answer does not
      * depend on the instance, and this runs for every one received.
      */
-    private static AnonymizedDicomNotifier.OriginalTags originalTagsWanted() {
-        return ImportScope.scoped("archive.anonymizedDicomListenerOriginalTags", () -> AnonymizedDicomNotifier.OriginalTags.of(anonymizedDicomListeners(), LISTENER_FAILURES));
+    private static StoredDicomInstanceNotifier.ReceivedTags receivedTagsWanted() {
+        return ImportScope.scoped("archive.storedDicomInstanceListenerReceivedTags", () -> StoredDicomInstanceNotifier.ReceivedTags.of(storedDicomInstanceListeners(), LISTENER_FAILURES));
     }
 
     /**
@@ -604,7 +604,7 @@ public class GradualDicomImporter extends ImporterHandlerA {
      * each time. Not kept per import scope: a caller that sets no scope gets one per instance, and would get a
      * stack trace per instance with it.
      */
-    private static final AnonymizedDicomNotifier.FailureLog LISTENER_FAILURES = new AnonymizedDicomNotifier.FailureLog();
+    private static final StoredDicomInstanceNotifier.FailureLog LISTENER_FAILURES = new StoredDicomInstanceNotifier.FailureLog();
 
     /** What {@link #applyScripts} did with an instance. */
     private enum ScriptOutcome {

@@ -25,7 +25,7 @@ import org.nrg.dicom.mizer.objects.DicomObjectI;
 import org.nrg.dicom.mizer.service.MizerContext;
 import org.nrg.dicom.mizer.service.impl.BaseMizerService;
 import org.mockito.Mockito;
-import org.nrg.xnat.archive.AnonymizedDicomNotifier.FailureLog;
+import org.nrg.xnat.archive.StoredDicomInstanceNotifier.FailureLog;
 import org.nrg.xnat.helpers.prearchive.SessionData;
 import org.slf4j.LoggerFactory;
 import org.springframework.aop.framework.ProxyFactory;
@@ -65,7 +65,7 @@ import static org.junit.Assert.assertTrue;
  * and read in part with a script then run on the written file. Each case here stores an instance the way the importer
  * does and checks what the listener was given against the file.
  */
-public class AnonymizedDicomNotifierTest {
+public class StoredDicomInstanceNotifierTest {
     private static final File FIXTURE = Paths.get("src", "test", "resources", "dicom", "1.MR.head_DHead.4.1.20061214.091206.156000.1632817982.dcm").toFile();
 
     /**
@@ -110,12 +110,12 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void wholeReadWithAScriptRunInMemoryGivesTheReceivedAndTheStoredIdentifiers() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomNotifier notifier = notifier(recorder);
+        final StoredDicomInstanceNotifier notifier = notifier(recorder);
         final File stored = new File(folder.getRoot(), "whole.dcm");
         final List<DicomObjectI> wrappers = new ArrayList<>();
         try (ReceivedDicomObject received = ReceivedDicomObject.read(new FileInputStream(FIXTURE), null, ORDINARY_LAST_TAG, true)) {
             final Attributes dataset = received.getDataset();
-            notifier.keepOriginal(dataset);
+            notifier.keepReceived(dataset);
             final DicomObjectI wrapper = new DicomObjectFactory.MizerDicomObject(dataset);
             wrappers.add(wrapper);
             assertSuccess(mizer.anonymize(wrapper, context()));
@@ -142,12 +142,12 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void partialReadWithNoScriptGivesTheReceivedIdentifiersTwice() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomNotifier notifier = notifier(recorder);
+        final StoredDicomInstanceNotifier notifier = notifier(recorder);
         final File stored = new File(folder.getRoot(), "partial.dcm");
         try (ReceivedDicomObject received = ReceivedDicomObject.read(new FileInputStream(FIXTURE), null, ORDINARY_LAST_TAG, false)) {
             final Attributes dataset = received.getDataset();
             assertFalse(received.isWhole());
-            notifier.keepOriginal(dataset);
+            notifier.keepReceived(dataset);
             received.write(dataset, stored, "test");
             notifier.stored(dataset, false, session, parameters);
         }
@@ -164,11 +164,11 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void partialReadWithAScriptRunOnTheFileGivesTheStoredIdentifiersReadBackFromIt() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomNotifier notifier = notifier(recorder);
+        final StoredDicomInstanceNotifier notifier = notifier(recorder);
         final File stored = new File(folder.getRoot(), "fallback.dcm");
         try (ReceivedDicomObject received = ReceivedDicomObject.read(new FileInputStream(FIXTURE), null, ORDINARY_LAST_TAG, false)) {
             final Attributes dataset = received.getDataset();
-            notifier.keepOriginal(dataset);
+            notifier.keepReceived(dataset);
             received.write(dataset, stored, "test");
             assertSuccess(mizer.anonymize(stored, context()));
             notifier.readBack(stored);
@@ -190,10 +190,10 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void whatAProcessorChangesAfterTheReadDoesNotReachTheOriginal() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomNotifier notifier = notifier(recorder);
+        final StoredDicomInstanceNotifier notifier = notifier(recorder);
         try (ReceivedDicomObject received = ReceivedDicomObject.read(new FileInputStream(FIXTURE), null, ORDINARY_LAST_TAG, true)) {
             final Attributes dataset = received.getDataset();
-            notifier.keepOriginal(dataset);
+            notifier.keepReceived(dataset);
             // As an archive processor that remaps the study would, before any anonymization script.
             dataset.setString(Tag.StudyInstanceUID, VR.UI, "1.2.3.4");
             received.write(dataset, new File(folder.getRoot(), "remapped.dcm"), "test");
@@ -209,7 +209,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aListenerThatThrowsStopsNeitherTheOthersNorTheImport() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new IllegalStateException("the listener's own failure");
         };
         storeUnchanged(notifier(failing, recorder), readHeader(FIXTURE));
@@ -220,7 +220,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void anErrorFromAListenerStopsNeitherTheOthersNorTheImport() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new NoClassDefFoundError("a class the listener needs");
         };
         storeUnchanged(notifier(failing, recorder), readHeader(FIXTURE));
@@ -231,17 +231,17 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void theOriginalLeavesSequencesOutAndTheStoredHeaderKeepsThem() throws Exception {
         final List<Object> seen = new ArrayList<>();
-        final AnonymizedDicomListener listener = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener listener = (original, anonymized, scriptApplied, sessionData, params) -> {
             seen.add(original.getAttributes().contains(Tag.ReferencedStudySequence));
             seen.add(original.getAttributes().getString(Tag.StudyInstanceUID));
             seen.add(anonymized.getAttributes().getNestedDataset(Tag.ReferencedStudySequence).getString(Tag.ReferencedSOPInstanceUID));
         };
-        final AnonymizedDicomNotifier notifier = notifier(wanting(new int[]{Tag.ReferencedStudySequence, Tag.StudyInstanceUID}, listener));
+        final StoredDicomInstanceNotifier notifier = notifier(wanting(new int[]{Tag.ReferencedStudySequence, Tag.StudyInstanceUID}, listener));
         final Attributes dataset = readHeader(FIXTURE);
         final Attributes item = new Attributes();
         item.setString(Tag.ReferencedSOPInstanceUID, VR.UI, "1.2.3");
         dataset.newSequence(Tag.ReferencedStudySequence, 1).add(item);
-        notifier.keepOriginal(dataset);
+        notifier.keepReceived(dataset);
         // As a script that rewrites the UIDs an instance refers to would, in place.
         dataset.getNestedDataset(Tag.ReferencedStudySequence).setString(Tag.ReferencedSOPInstanceUID, VR.UI, "9.9.9");
         notifier.stored(dataset, true, session, parameters);
@@ -252,7 +252,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aStackOverflowInAListenerStopsNeitherTheOthersNorTheImport() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomListener overflowing = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener overflowing = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new StackOverflowError();
         };
         storeUnchanged(notifier(overflowing, recorder), readHeader(FIXTURE));
@@ -263,12 +263,12 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void anInterruptedListenerEndsTheRoundAndLeavesTheInterruptSet() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomListener interrupted = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener interrupted = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new InterruptedException();
         };
-        final AnonymizedDicomNotifier notifier = notifier(interrupted, recorder);
+        final StoredDicomInstanceNotifier notifier = notifier(interrupted, recorder);
         final Attributes dataset = readHeader(FIXTURE);
-        notifier.keepOriginal(dataset);
+        notifier.keepReceived(dataset);
         try {
             notifier.stored(dataset, false, session, parameters);
 
@@ -282,7 +282,7 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void aListenerThatKeepsFailingIsRememberedAcrossInstances() throws Exception {
-        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new IllegalStateException("down");
         };
         final FailureLog failures = new FailureLog();
@@ -290,13 +290,13 @@ public class AnonymizedDicomNotifierTest {
             storeUnchanged(notifier(failures, failing), readHeader(FIXTURE));
         }
 
-        assertEquals(Collections.singleton(failing.getClass().getName() + ".afterAnonymization:" + IllegalStateException.class.getName()), failures.traced());
+        assertEquals(Collections.singleton(failing.getClass().getName() + ".instanceStored:" + IllegalStateException.class.getName()), failures.traced());
     }
 
     @Test
     public void aListenerThatFailsForANewReasonIsRememberedForThatReasonToo() throws Exception {
         final boolean[] first = {true};
-        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
             if (first[0]) {
                 first[0] = false;
                 throw new IllegalStateException("down");
@@ -313,7 +313,7 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void aListenerThatKeepsFailingLeavesOneStackTraceAndALineForEveryInstance() throws Throwable {
-        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new IllegalStateException("down");
         };
         // One log for the three, each instance with a notifier of its own: what a caller that sets no import scope
@@ -328,7 +328,7 @@ public class AnonymizedDicomNotifierTest {
 
         assertEquals(3, errors.size());
         assertEquals(1, withAStackTrace(errors));
-        final String stored = AnonymizedDicomNotifier.storedAs(new DicomObjectFactory.MizerDicomObject(readHeader(FIXTURE)));
+        final String stored = StoredDicomInstanceNotifier.storedAs(new DicomObjectFactory.MizerDicomObject(readHeader(FIXTURE)));
         for (final ILoggingEvent error : errors) {
             assertTrue(error.getFormattedMessage(), error.getFormattedMessage().contains(stored));
         }
@@ -337,7 +337,7 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void theStackTraceIsLoggedAgainOnceAnHourHasPassed() throws Throwable {
-        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new IllegalStateException("down");
         };
         final long[]     nanos    = {0};
@@ -360,7 +360,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aWrappedFailureWhoseCauseChangesGetsANewStackTraceAndNamesTheCauseInItsLine() throws Throwable {
         final Throwable[] cause = {new IllegalStateException("database down")};
-        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new RuntimeException("could not record", cause[0]);
         };
         final FailureLog failures = new FailureLog();
@@ -381,14 +381,14 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void aListenerThatCannotSayWhatItWantsLeavesOneStackTraceHoweverOftenItIsAsked() throws Throwable {
-        final List<AnonymizedDicomListener> listeners = Collections.singletonList(wanting(() -> {
+        final List<StoredDicomInstanceListener> listeners = Collections.singletonList(wanting(() -> {
             throw new IllegalStateException("not ready");
         }, new Recorder()));
         final FailureLog failures = new FailureLog();
 
         final List<ILoggingEvent> errors = errorsLoggedBy(() -> {
             for (int asked = 0; asked < 3; asked++) {
-                AnonymizedDicomNotifier.OriginalTags.of(listeners, failures);
+                StoredDicomInstanceNotifier.ReceivedTags.of(listeners, failures);
             }
         });
 
@@ -398,14 +398,14 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void aListenerThatFailsAlikeInBothMethodsLeavesAStackTraceForEach() throws Throwable {
-        final List<AnonymizedDicomListener> listeners = Collections.singletonList(new AnonymizedDicomListener() {
+        final List<StoredDicomInstanceListener> listeners = Collections.singletonList(new StoredDicomInstanceListener() {
             @Override
-            public int[] originalTags() {
+            public int[] receivedTags() {
                 throw new IllegalStateException("not wired");
             }
 
             @Override
-            public void afterAnonymization(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
+            public void instanceStored(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
                                            final SessionData sessionData, final Map<String, Object> params) {
                 throw new IllegalStateException("not wired");
             }
@@ -414,7 +414,7 @@ public class AnonymizedDicomNotifierTest {
 
         final List<ILoggingEvent> errors = errorsLoggedBy(() -> {
             for (int instance = 0; instance < 2; instance++) {
-                storeUnchanged(new AnonymizedDicomNotifier(listeners, failures, AnonymizedDicomNotifier.OriginalTags.of(listeners, failures)), readHeader(FIXTURE));
+                storeUnchanged(new StoredDicomInstanceNotifier(listeners, failures, StoredDicomInstanceNotifier.ReceivedTags.of(listeners, failures)), readHeader(FIXTURE));
             }
         });
 
@@ -426,7 +426,7 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void anExceptionThatCannotBeDescribedIsStillLoggedAndDoesNotEscape() throws Throwable {
-        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new IllegalStateException("down") {
                 @Override
                 public synchronized Throwable getCause() {
@@ -446,10 +446,10 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aListenerSpringWrappedInAProxyIsNamedByItsOwnClass() {
         final Recorder target = new Recorder();
-        final AnonymizedDicomListener proxy = (AnonymizedDicomListener) new ProxyFactory(target).getProxy();
+        final StoredDicomInstanceListener proxy = (StoredDicomInstanceListener) new ProxyFactory(target).getProxy();
 
         assertNotEquals(Recorder.class, proxy.getClass());
-        assertEquals(Recorder.class.getName(), AnonymizedDicomNotifier.nameOf(proxy));
+        assertEquals(Recorder.class.getName(), StoredDicomInstanceNotifier.nameOf(proxy));
     }
 
     @Test
@@ -457,7 +457,7 @@ public class AnonymizedDicomNotifierTest {
         final DicomObjectI unreadable = Mockito.mock(DicomObjectI.class);
         Mockito.when(unreadable.getString(Tag.SeriesInstanceUID)).thenThrow(new IllegalStateException("closed"));
 
-        assertEquals("an instance whose identifiers could not be read", AnonymizedDicomNotifier.storedAs(unreadable));
+        assertEquals("an instance whose identifiers could not be read", StoredDicomInstanceNotifier.storedAs(unreadable));
     }
 
     @Test
@@ -466,12 +466,12 @@ public class AnonymizedDicomNotifierTest {
         stored.setString(Tag.SeriesInstanceUID, VR.UI, "2.25.1");
         stored.setString(Tag.SOPInstanceUID, VR.UI, "2.25.2");
 
-        assertEquals("series 2.25.1, SOP instance 2.25.2", AnonymizedDicomNotifier.storedAs(new DicomObjectFactory.MizerDicomObject(stored)));
+        assertEquals("series 2.25.1, SOP instance 2.25.2", StoredDicomInstanceNotifier.storedAs(new DicomObjectFactory.MizerDicomObject(stored)));
     }
 
     @Test
     public void theListenerCannotChangeTheOriginal() throws Exception {
-        final AnonymizedDicomListener meddling = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener meddling = (original, anonymized, scriptApplied, sessionData, params) ->
                 assertThrows(UnsupportedOperationException.class, () -> original.getAttributes().setString(Tag.StudyInstanceUID, VR.UI, "1.2.3.4"));
         final Attributes dataset = readHeader(FIXTURE);
         storeUnchanged(notifier(meddling), dataset);
@@ -481,7 +481,7 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void theListenerCannotChangeTheRequestParameters() throws Exception {
-        final AnonymizedDicomListener meddling = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener meddling = (original, anonymized, scriptApplied, sessionData, params) ->
                 assertThrows(UnsupportedOperationException.class, () -> params.put("prevent_anon", "true"));
         storeUnchanged(notifier(meddling), readHeader(FIXTURE));
 
@@ -490,7 +490,7 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void whatOneListenerTriesToChangeInTheStoredHeaderDoesNotReachTheNext() throws Exception {
-        final AnonymizedDicomListener meddling = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener meddling = (original, anonymized, scriptApplied, sessionData, params) ->
                 assertThrows(UnsupportedOperationException.class, () -> anonymized.getAttributes().setString(Tag.StudyInstanceUID, VR.UI, "9.9.9"));
         final Recorder recorder = new Recorder();
         storeUnchanged(notifier(meddling, recorder), readHeader(FIXTURE));
@@ -502,18 +502,18 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void theStoredHeaderReadBackFromTheFileIsReadOnlyToo() throws Exception {
         final List<String> seen = new ArrayList<>();
-        final AnonymizedDicomListener meddling = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener meddling = (original, anonymized, scriptApplied, sessionData, params) -> {
             seen.add(anonymized.getString(Tag.StudyInstanceUID));
             assertThrows(UnsupportedOperationException.class, () -> anonymized.getAttributes().setString(Tag.StudyInstanceUID, VR.UI, "9.9.9"));
             // Inside a sequence item as well.
             assertThrows(UnsupportedOperationException.class, () -> anonymized.getAttributes().getNestedDataset(Tag.DeidentificationMethodCodeSequence).setString(Tag.CodeValue, VR.SH, "0"));
         };
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomNotifier notifier = notifier(meddling, recorder);
+        final StoredDicomInstanceNotifier notifier = notifier(meddling, recorder);
         final File stored = new File(folder.getRoot(), "readonly.dcm");
         try (ReceivedDicomObject received = ReceivedDicomObject.read(new FileInputStream(FIXTURE), null, ORDINARY_LAST_TAG, false)) {
             final Attributes dataset = received.getDataset();
-            notifier.keepOriginal(dataset);
+            notifier.keepReceived(dataset);
             received.write(dataset, stored, "test");
             assertSuccess(mizer.anonymize(stored, context()));
             notifier.readBack(stored);
@@ -527,7 +527,7 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void anErrorWhileAFailureIsDescribedIsStillLoggedAndDoesNotEscape() throws Throwable {
-        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new IllegalStateException("down") {
                 @Override
                 public synchronized Throwable getCause() {
@@ -546,7 +546,7 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void runningOutOfMemoryWhileAFailureIsDescribedIsNotHidden() throws Exception {
-        final AnonymizedDicomListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener failing = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new IllegalStateException("down") {
                 @Override
                 public synchronized Throwable getCause() {
@@ -563,7 +563,7 @@ public class AnonymizedDicomNotifierTest {
         final DicomObjectI unreadable = Mockito.mock(DicomObjectI.class);
         Mockito.when(unreadable.getString(Tag.SeriesInstanceUID)).thenThrow(new AssertionError("closed"));
 
-        assertEquals("an instance whose identifiers could not be read", AnonymizedDicomNotifier.storedAs(unreadable));
+        assertEquals("an instance whose identifiers could not be read", StoredDicomInstanceNotifier.storedAs(unreadable));
     }
 
     @Test
@@ -571,7 +571,7 @@ public class AnonymizedDicomNotifierTest {
         final int overlayData = 0x60023000;
         final int[] bulk = {Tag.RedPaletteColorLookupTableData, overlayData, Tag.EncapsulatedDocument};
         final List<Attributes> seen = new ArrayList<>();
-        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) -> seen.add(original.getAttributes());
+        final StoredDicomInstanceListener record = (original, anonymized, scriptApplied, sessionData, params) -> seen.add(original.getAttributes());
         final Attributes dataset = readHeader(FIXTURE);
         dataset.setBytes(Tag.RedPaletteColorLookupTableData, VR.OW, new byte[4096]);
         dataset.setBytes(overlayData, VR.OB, new byte[512]);
@@ -589,9 +589,9 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aFailedReadBackTellsNoListenerRatherThanGivingItTheHeaderFromBeforeTheScript() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomNotifier notifier = notifier(recorder);
+        final StoredDicomInstanceNotifier notifier = notifier(recorder);
         final Attributes dataset = readHeader(FIXTURE);
-        notifier.keepOriginal(dataset);
+        notifier.keepReceived(dataset);
         notifier.readBack(new File(folder.getRoot(), "not-there.dcm"));
         notifier.stored(dataset, true, session, parameters);
 
@@ -601,9 +601,9 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aHeaderThatCannotBeCopiedTellsNoListenerAndFailsNothing() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomNotifier notifier = notifier(recorder);
+        final StoredDicomInstanceNotifier notifier = notifier(recorder);
         // No dataset at all: the copy throws.
-        notifier.keepOriginal(null);
+        notifier.keepReceived(null);
         notifier.readBack(new File(folder.getRoot(), "not-there.dcm"));
         notifier.stored(readHeader(FIXTURE), false, session, parameters);
 
@@ -612,12 +612,12 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void runningOutOfMemoryInAListenerIsNotHidden() throws Exception {
-        final AnonymizedDicomListener exhausted = (original, anonymized, scriptApplied, sessionData, params) -> {
+        final StoredDicomInstanceListener exhausted = (original, anonymized, scriptApplied, sessionData, params) -> {
             throw new OutOfMemoryError("test");
         };
-        final AnonymizedDicomNotifier notifier = notifier(exhausted);
+        final StoredDicomInstanceNotifier notifier = notifier(exhausted);
         final Attributes dataset = readHeader(FIXTURE);
-        notifier.keepOriginal(dataset);
+        notifier.keepReceived(dataset);
 
         assertThrows(OutOfMemoryError.class, () -> notifier.stored(dataset, false, session, parameters));
     }
@@ -625,7 +625,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void theOriginalDecodesTextInTheCharacterSetItArrivedIn() throws Exception {
         final List<String> seen = new ArrayList<>();
-        final AnonymizedDicomListener listener = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener listener = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(original.getAttributes().getString(Tag.PatientName));
         final Attributes dataset = readHeader(FIXTURE);
         dataset.setString(Tag.SpecificCharacterSet, VR.CS, "ISO_IR 100");
@@ -640,13 +640,13 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aStoredFileThatIsGzippedIsReadBack() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomNotifier notifier = notifier(recorder);
+        final StoredDicomInstanceNotifier notifier = notifier(recorder);
         final File stored = new File(folder.getRoot(), "stored.dcm.gz");
         try (OutputStream out = new GZIPOutputStream(new FileOutputStream(stored))) {
             Files.copy(FIXTURE.toPath(), out);
         }
         final Attributes dataset = readHeader(FIXTURE);
-        notifier.keepOriginal(dataset);
+        notifier.keepReceived(dataset);
         notifier.readBack(stored);
         notifier.stored(dataset, true, session, parameters);
 
@@ -658,7 +658,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aListenerThatAsksForNothingInParticularIsGivenTheIdentifiersOnly() throws Exception {
         final List<Attributes> seen = new ArrayList<>();
-        final AnonymizedDicomListener listener = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener listener = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(new Attributes(original.getAttributes()));
         final Attributes dataset = readHeader(FIXTURE);
         storeUnchanged(notifier(listener), dataset);
@@ -677,7 +677,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void everyListenerIsGivenWhatAnyOfThemAskedFor() throws Exception {
         final List<Attributes> seen = new ArrayList<>();
-        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener record = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(new Attributes(original.getAttributes()));
         final Attributes dataset = readHeader(FIXTURE);
         storeUnchanged(notifier(wanting(new int[]{Tag.PatientName}, record), wanting(new int[]{Tag.Modality}, record)), dataset);
@@ -693,7 +693,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aListenerThatAnswersNullIsNotTakenToWantEverything() throws Exception {
         final List<Attributes> seen = new ArrayList<>();
-        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener record = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(new Attributes(original.getAttributes()));
         // As a mock of the interface answers, or a listener whose field was never set.
         storeUnchanged(notifier(wanting((int[]) null, record), record), readHeader(FIXTURE));
@@ -706,7 +706,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aPrivateTagThatIsAskedForIsLeftOut() throws Exception {
         final List<Attributes> seen = new ArrayList<>();
-        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener record = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(new Attributes(original.getAttributes()));
         final Attributes dataset = readHeader(FIXTURE);
         // Which block the creator gets depends on what the instance already holds, so the tags are read back.
@@ -728,7 +728,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void nativePixelDataThatIsAskedForIsLeftOut() throws Exception {
         final List<Boolean> seen = new ArrayList<>();
-        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener record = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(original.getAttributes().contains(Tag.PixelData));
         final Attributes dataset = readHeader(FIXTURE);
         dataset.setBytes(Tag.PixelData, VR.OW, new byte[]{1, 2, 3, 4});
@@ -740,7 +740,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void theTimezoneOffsetIsKeptSoDatesReadAsTheyArrived() throws Exception {
         final List<Date> seen = new ArrayList<>();
-        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener record = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(original.getAttributes().getDate(Tag.StudyDateAndTime));
         final Attributes dataset = readHeader(FIXTURE);
         dataset.setString(Tag.TimezoneOffsetFromUTC, VR.SH, "+0900");
@@ -754,7 +754,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aListenerThatAsksForNoElementIsStillTold() throws Exception {
         final List<Integer> seen = new ArrayList<>();
-        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener record = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(original.getAttributes().contains(Tag.StudyInstanceUID) ? 1 : 0);
         storeUnchanged(notifier(wanting(new int[0], record)), readHeader(FIXTURE));
 
@@ -764,7 +764,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void whateverAListenerThrowsWhenAskedWhatItWantsStopsNothing() throws Exception {
         final Recorder recorder = new Recorder();
-        final AnonymizedDicomListener failing = wanting(() -> {
+        final StoredDicomInstanceListener failing = wanting(() -> {
             // Not a RuntimeException: an AssertionError here stands for anything, a checked exception included.
             throw new AssertionError("not ready");
         }, (original, anonymized, scriptApplied, sessionData, params) -> { });
@@ -776,12 +776,12 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void encapsulatedPixelDataIsLeftOutEvenWhenItIsAskedFor() throws Exception {
         final List<Boolean> seen = new ArrayList<>();
-        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener record = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(original.getAttributes().contains(Tag.PixelData));
-        final AnonymizedDicomNotifier notifier = notifier(wanting(new int[]{Tag.PixelData}, record));
+        final StoredDicomInstanceNotifier notifier = notifier(wanting(new int[]{Tag.PixelData}, record));
         final Attributes dataset = readHeader(FIXTURE);
         dataset.newFragments(Tag.PixelData, VR.OB, 2).add(new byte[]{1, 2});
-        notifier.keepOriginal(dataset);
+        notifier.keepReceived(dataset);
         // The importer's own list of fragments stays open to it.
         ((Fragments) dataset.getValue(Tag.PixelData)).add(new byte[]{3, 4});
         notifier.stored(dataset, false, session, parameters);
@@ -792,7 +792,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void aSequenceThatIsAskedForIsStillLeftOut() throws Exception {
         final List<Attributes> seen = new ArrayList<>();
-        final AnonymizedDicomListener record = (original, anonymized, scriptApplied, sessionData, params) ->
+        final StoredDicomInstanceListener record = (original, anonymized, scriptApplied, sessionData, params) ->
                 seen.add(new Attributes(original.getAttributes()));
         final Attributes dataset = readHeader(FIXTURE);
         dataset.newSequence(Tag.ReferencedStudySequence, 1).add(new Attributes());
@@ -808,7 +808,7 @@ public class AnonymizedDicomNotifierTest {
     public void aListenerThatCannotSayWhatItWantsIsStillToldWithWhatTheOthersAskedFor() throws Exception {
         final Recorder recorder = new Recorder();
         final List<Boolean> toldTheFailing = new ArrayList<>();
-        final AnonymizedDicomListener failing = wanting(() -> {
+        final StoredDicomInstanceListener failing = wanting(() -> {
             throw new IllegalStateException("not ready");
         }, (original, anonymized, scriptApplied, sessionData, params) -> toldTheFailing.add(original.getAttributes().contains(Tag.StudyInstanceUID)));
         storeUnchanged(notifier(failing, recorder), readHeader(FIXTURE));
@@ -820,9 +820,9 @@ public class AnonymizedDicomNotifierTest {
 
     @Test
     public void withNoListenerNothingIsCopiedOrReadBack() throws Exception {
-        final AnonymizedDicomNotifier notifier = notifier();
+        final StoredDicomInstanceNotifier notifier = notifier();
         // A dataset that cannot be copied and a file that cannot be read: either would throw if it were touched.
-        notifier.keepOriginal(null);
+        notifier.keepReceived(null);
         notifier.readBack(null);
         notifier.stored(null, true, session, parameters);
     }
@@ -830,7 +830,7 @@ public class AnonymizedDicomNotifierTest {
     @Test
     public void theOriginalIsACopyTheImporterDoesNotShare() throws Exception {
         final List<DicomObjectI> originals = new ArrayList<>();
-        final AnonymizedDicomListener keeper = (original, anonymized, scriptApplied, sessionData, params) -> originals.add(original);
+        final StoredDicomInstanceListener keeper = (original, anonymized, scriptApplied, sessionData, params) -> originals.add(original);
         final Attributes dataset = readHeader(FIXTURE);
         storeUnchanged(notifier(keeper), dataset);
 
@@ -838,18 +838,18 @@ public class AnonymizedDicomNotifierTest {
     }
 
     /** A notifier as the importer makes one, with a failure log of its own. */
-    private static AnonymizedDicomNotifier notifier(final AnonymizedDicomListener... listeners) {
+    private static StoredDicomInstanceNotifier notifier(final StoredDicomInstanceListener... listeners) {
         return notifier(new FailureLog(), listeners);
     }
 
-    private static AnonymizedDicomNotifier notifier(final FailureLog failures, final AnonymizedDicomListener... listeners) {
-        final List<AnonymizedDicomListener> list = Arrays.asList(listeners);
-        return new AnonymizedDicomNotifier(list, failures, AnonymizedDicomNotifier.OriginalTags.of(list, failures));
+    private static StoredDicomInstanceNotifier notifier(final FailureLog failures, final StoredDicomInstanceListener... listeners) {
+        final List<StoredDicomInstanceListener> list = Arrays.asList(listeners);
+        return new StoredDicomInstanceNotifier(list, failures, StoredDicomInstanceNotifier.ReceivedTags.of(list, failures));
     }
 
     /** What the notifier logged as errors while the action ran. */
     private static List<ILoggingEvent> errorsLoggedBy(final ThrowingRunnable action) throws Throwable {
-        final Logger                      logger   = (Logger) LoggerFactory.getLogger(AnonymizedDicomNotifier.class);
+        final Logger                      logger   = (Logger) LoggerFactory.getLogger(StoredDicomInstanceNotifier.class);
         final ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
@@ -872,8 +872,8 @@ public class AnonymizedDicomNotifierTest {
     }
 
     /** Keeps the received header and reports it stored as it is, as the importer does when no script runs. */
-    private void storeUnchanged(final AnonymizedDicomNotifier notifier, final Attributes dataset) {
-        notifier.keepOriginal(dataset);
+    private void storeUnchanged(final StoredDicomInstanceNotifier notifier, final Attributes dataset) {
+        notifier.keepReceived(dataset);
         notifier.stored(dataset, false, session, parameters);
     }
 
@@ -904,31 +904,31 @@ public class AnonymizedDicomNotifierTest {
     }
 
     /** A listener that asks for the given elements of the received header, and otherwise does what another does. */
-    private static AnonymizedDicomListener wanting(final int[] tags, final AnonymizedDicomListener delegate) {
+    private static StoredDicomInstanceListener wanting(final int[] tags, final StoredDicomInstanceListener delegate) {
         return wanting(() -> tags, delegate);
     }
 
     /** A listener that answers what it wants with the given supplier, and otherwise does what another does. */
-    private static AnonymizedDicomListener wanting(final Supplier<int[]> tags, final AnonymizedDicomListener delegate) {
-        return new AnonymizedDicomListener() {
+    private static StoredDicomInstanceListener wanting(final Supplier<int[]> tags, final StoredDicomInstanceListener delegate) {
+        return new StoredDicomInstanceListener() {
             @Override
-            public int[] originalTags() {
+            public int[] receivedTags() {
                 return tags.get();
             }
 
             @Override
-            public void afterAnonymization(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
+            public void instanceStored(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
                                            final SessionData sessionData, final Map<String, Object> params) throws Exception {
-                delegate.afterAnonymization(original, anonymized, scriptApplied, sessionData, params);
+                delegate.instanceStored(original, anonymized, scriptApplied, sessionData, params);
             }
         };
     }
 
-    private static final class Recorder implements AnonymizedDicomListener {
+    private static final class Recorder implements StoredDicomInstanceListener {
         final List<Call> calls = new ArrayList<>();
 
         @Override
-        public void afterAnonymization(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
+        public void instanceStored(final DicomObjectI original, final DicomObjectI anonymized, final boolean scriptApplied,
                                        final SessionData session, final Map<String, Object> parameters) {
             final Call call = new Call();
             call.originalStudyUid    = original.getString(Tag.StudyInstanceUID);

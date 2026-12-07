@@ -1,5 +1,5 @@
 /*
- * web: org.nrg.xnat.archive.AnonymizedDicomNotifier
+ * web: org.nrg.xnat.archive.StoredDicomInstanceNotifier
  * XNAT http://www.xnat.org
  * Copyright (c) 2005-2026, Washington University School of Medicine and Howard Hughes Medical Institute
  * All Rights Reserved
@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /**
- * Tells the {@link AnonymizedDicomListener}s about one received instance: it keeps the header as it arrived and,
+ * Tells the {@link StoredDicomInstanceListener}s about one received instance: it keeps the header as it arrived and,
  * once the instance is stored, hands every listener that header and the stored one.
  * <p>
  * With no listener it does nothing at all: no copy of the header and no read of the stored file.
@@ -48,13 +48,13 @@ import java.util.function.LongSupplier;
  * exercised without a Spring context.
  */
 @Slf4j
-final class AnonymizedDicomNotifier {
-    private final List<AnonymizedDicomListener> _listeners;
+final class StoredDicomInstanceNotifier {
+    private final List<StoredDicomInstanceListener> _listeners;
     private final FailureLog                    _failures;
-    private final OriginalTags                  _originalTags;
+    private final ReceivedTags                  _receivedTags;
 
     /** Null when there is nothing to tell: no listener, a header that could not be kept, or a failed read-back. */
-    private DicomObjectI _original;
+    private DicomObjectI _received;
     private String       _receivedStudy;
     private String       _receivedSeries;
     private String       _receivedInstance;
@@ -66,22 +66,22 @@ final class AnonymizedDicomNotifier {
      *                         notifiers for as long as the server runs, so a listener that fails for every
      *                         instance leaves a stack trace an hour and a line per instance, however the instances
      *                         were handed to the importer.
-     * @param originalTags     What the listeners want of the received header, worked out once for the import with
-     *                         {@link OriginalTags#of}.
+     * @param receivedTags     What the listeners want of the received header, worked out once for the import with
+     *                         {@link ReceivedTags#of}.
      */
-    AnonymizedDicomNotifier(final Collection<? extends AnonymizedDicomListener> listeners, final FailureLog failures, final OriginalTags originalTags) {
+    StoredDicomInstanceNotifier(final Collection<? extends StoredDicomInstanceListener> listeners, final FailureLog failures, final ReceivedTags receivedTags) {
         _listeners = listeners == null ? Collections.emptyList() : List.copyOf(listeners);
         _failures = failures;
-        _originalTags = originalTags;
+        _receivedTags = receivedTags;
     }
 
     /**
      * What the listeners of one import want kept of each received header: the tags any of them asked for.
      */
-    static final class OriginalTags {
+    static final class ReceivedTags {
         private final int[] _tags;
 
-        private OriginalTags(final int[] tags) {
+        private ReceivedTags(final int[] tags) {
             _tags = tags;
         }
 
@@ -89,16 +89,16 @@ final class AnonymizedDicomNotifier {
          * Asks each listener what it wants. A listener that fails to answer is logged and adds nothing; it is still
          * called for each instance, with what the others asked for.
          */
-        static OriginalTags of(final Collection<? extends AnonymizedDicomListener> listeners, final FailureLog failures) {
+        static ReceivedTags of(final Collection<? extends StoredDicomInstanceListener> listeners, final FailureLog failures) {
             // Always: without them the strings kept could not be decoded, nor the dates and times read, the way
             // they arrived.
             final Set<Integer> tags = new TreeSet<>(Arrays.asList(Tag.SpecificCharacterSet, Tag.TimezoneOffsetFromUTC));
             if (listeners != null) {
-                for (final AnonymizedDicomListener listener : listeners) {
+                for (final StoredDicomInstanceListener listener : listeners) {
                     try {
-                        final int[] wanted = listener.originalTags();
+                        final int[] wanted = listener.receivedTags();
                         if (wanted == null) {
-                            throw new IllegalStateException("originalTags() returned null");
+                            throw new IllegalStateException("receivedTags() returned null");
                         }
                         for (final int tag : wanted) {
                             // A private element's tag means whatever the creator that reserved its block in one
@@ -115,13 +115,13 @@ final class AnonymizedDicomNotifier {
                         // language can throw a checked exception here, and none of this may stop an import.
                         rethrowIfJvmError(e);
                         final String name = nameOf(listener);
-                        failures.error(log, name + ".originalTags", e,
+                        failures.error(log, name + ".receivedTags", e,
                                        "The listener {} could not say which elements of a received header it wants, so none is kept on its account",
                                        name);
                     }
                 }
             }
-            return new OriginalTags(tags.stream().mapToInt(Integer::intValue).toArray());
+            return new ReceivedTags(tags.stream().mapToInt(Integer::intValue).toArray());
         }
     }
 
@@ -139,7 +139,7 @@ final class AnonymizedDicomNotifier {
      *
      * @param received The dataset the read produced.
      */
-    void keepOriginal(final Attributes received) {
+    void keepReceived(final Attributes received) {
         if (_listeners.isEmpty()) {
             return;
         }
@@ -149,15 +149,15 @@ final class AnonymizedDicomNotifier {
             _receivedStudy = received.getString(Tag.StudyInstanceUID);
             _receivedSeries = received.getString(Tag.SeriesInstanceUID);
             _receivedInstance = received.getString(Tag.SOPInstanceUID);
-            final Attributes copy = new Attributes(received.bigEndian(), _originalTags._tags.length);
-            for (final int tag : _originalTags._tags) {
+            final Attributes copy = new Attributes(received.bigEndian(), _receivedTags._tags.length);
+            for (final int tag : _receivedTags._tags) {
                 if (received.contains(tag)) {
                     keep(copy, tag, received.getVR(tag), received.getValue(tag));
                 }
             }
             // A listener observes. Reading still works on a read-only dataset; a change fails in the listener.
             copy.setReadOnly();
-            _original = new DicomObjectFactory.MizerDicomObject(copy);
+            _received = new DicomObjectFactory.MizerDicomObject(copy);
         } catch (Throwable e) {
             rethrowIfJvmError(e);
             log.error("Unable to keep the header of an instance as it was received, so no listener is told about it", e);
@@ -189,14 +189,14 @@ final class AnonymizedDicomNotifier {
      * @param stored The file the script was applied to.
      */
     void readBack(final File stored) {
-        if (_original == null) {
+        if (_received == null) {
             return;
         }
         try {
             _readBack = new DicomObjectFactory.MizerDicomObject(stored, Tag.PixelData);
         } catch (Throwable e) {
             rethrowIfJvmError(e);
-            _original = null;
+            _received = null;
             // By the identifiers it arrived with, though a script may have been there to remove them: there is no
             // stored header to name it by, and without them nobody could tell which instance no listener heard of.
             log.error("Unable to read back the header of {} after anonymizing it, so no listener is told about the instance received as study {}, series {}, SOP instance {}",
@@ -221,18 +221,18 @@ final class AnonymizedDicomNotifier {
      * @param parameters    The parameters of the import request.
      */
     void stored(final Attributes written, final boolean scriptApplied, final SessionData session, final Map<String, Object> parameters) {
-        if (_original == null) {
+        if (_received == null) {
             return;
         }
-        final DicomObjectI anonymized = _readBack != null ? _readBack : new DicomObjectFactory.MizerDicomObject(written);
+        final DicomObjectI storedHeader = _readBack != null ? _readBack : new DicomObjectFactory.MizerDicomObject(written);
         final Map<String, Object> readOnly = Collections.unmodifiableMap(parameters);
         try {
-            // Read-only like the original: every listener is given this one object, so a change one of them made
+            // Read-only like the received header: every listener is given this one object, so a change one of them made
             // would be what the next one read. The importer is done with the dataset by now.
-            anonymized.getAttributes().setReadOnly();
-            for (final AnonymizedDicomListener listener : _listeners) {
+            storedHeader.getAttributes().setReadOnly();
+            for (final StoredDicomInstanceListener listener : _listeners) {
                 try {
-                    listener.afterAnonymization(_original, anonymized, scriptApplied, session, readOnly);
+                    listener.instanceStored(_received, storedHeader, scriptApplied, session, readOnly);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     log.warn("Interrupted in the listener {} for an instance stored in session {} of project {}, so the listeners after it are not told",
@@ -241,9 +241,9 @@ final class AnonymizedDicomNotifier {
                 } catch (Throwable e) {
                     rethrowIfJvmError(e);
                     final String name = nameOf(listener);
-                    _failures.error(log, name + ".afterAnonymization", e,
+                    _failures.error(log, name + ".instanceStored", e,
                                     "The listener {} failed for the instance stored as {} in session {} of project {}",
-                                    name, storedAs(anonymized), session.getName(), session.getProject());
+                                    name, storedAs(storedHeader), session.getName(), session.getProject());
                 }
             }
         } finally {
@@ -267,9 +267,9 @@ final class AnonymizedDicomNotifier {
      * Names a stored instance for a log line, by the identifiers it has after anonymization: those are what it can be
      * found by in the archive, and the ones it arrived with may be what a script was there to remove.
      */
-    static String storedAs(final DicomObjectI anonymized) {
+    static String storedAs(final DicomObjectI storedHeader) {
         try {
-            return String.format("series %s, SOP instance %s", anonymized.getString(Tag.SeriesInstanceUID), anonymized.getString(Tag.SOPInstanceUID));
+            return String.format("series %s, SOP instance %s", storedHeader.getString(Tag.SeriesInstanceUID), storedHeader.getString(Tag.SOPInstanceUID));
         } catch (Throwable e) {
             // Naming the instance must not be what loses the line about the listener.
             rethrowIfJvmError(e);
@@ -281,7 +281,7 @@ final class AnonymizedDicomNotifier {
      * Names a listener for a log line by the class that was written, not by the proxy Spring may have wrapped it in:
      * proxies of the same interfaces share one class, whose name says nothing.
      */
-    static String nameOf(final AnonymizedDicomListener listener) {
+    static String nameOf(final StoredDicomInstanceListener listener) {
         try {
             return AopUtils.getTargetClass(listener).getName();
         } catch (Throwable e) {

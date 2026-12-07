@@ -21,6 +21,7 @@ import org.springframework.stereotype.Component;
 
 import javax.servlet.http.HttpServletRequest;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * Checks whether user can access the system user list.
@@ -42,9 +43,10 @@ public class SiteConfigPreferenceXapiAuthorization extends AbstractXapiAuthoriza
             return false;
         }
 
+        final Predicate<String> canRead = _access.readablePreferences(user);
         return parameters[0] instanceof List<?> l
-               ? GenericUtils.convertToTypedList(l, String.class).stream().allMatch(preference -> _access.canRead(user, preference))
-               : _access.canRead(user, parameters[0] instanceof String s ? s : parameters[0].toString());
+               ? GenericUtils.convertToTypedList(l, String.class).stream().allMatch(canRead)
+               : canRead.test(parameters[0] instanceof String s ? s : parameters[0].toString());
     }
 
     @Override

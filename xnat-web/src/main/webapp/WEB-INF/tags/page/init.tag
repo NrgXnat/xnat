@@ -37,7 +37,8 @@
         <%--<c:redirect url="/app/template/Login.vm"/>--%>
     </c:if>
 
-    <sec:authorize access="hasAnyRole('ADMIN')">
+    <%-- read the role tables, not the authorities copied at sign-in, so a role change applies on the next request --%>
+    <sec:authorize access="T(org.nrg.xnat.event.listeners.methods.UpdateSecurityFilterHandlerMethod).isSiteAdmin(principal)">
         <c:set var="isAdmin" value="true" scope="session"/>
     </sec:authorize>
 

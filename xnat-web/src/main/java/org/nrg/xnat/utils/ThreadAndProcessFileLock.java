@@ -253,17 +253,18 @@ public class ThreadAndProcessFileLock {
     private File getLockFileForFile(File file) throws IOException {
         final String filePathString = file.getCanonicalPath();
         Path path;
-        if (filePathString.length() > 255) {
-            path = Paths.get(getCachePath(),"file-locks", LOCKFILE_PREFIX.concat( DigestUtils.md5Hex(filePathString)));
-        } else {
-            final Path filePath = Paths.get(filePathString);
-            final Path root = filePath.getRoot();
-            // replaceAll both drops the colon on Windows and removes the leading slash on *nix so it doesn't get two
-            // hyphens
-            final String safeRoot = root.toString().replaceAll("[:/]", "");
-            final String subpath = root.relativize(filePath).toString();
-            final String transformedFilePath = "-" + (safeRoot + subpath).replace(File.separator, "-");
+        final Path filePath = Paths.get(filePathString);
+        final Path root = filePath.getRoot();
+        // replaceAll both drops the colon on Windows and removes the leading slash on *nix so it doesn't get two
+        // hyphens
+        final String safeRoot = root.toString().replaceAll("[:/]", "");
+        final String subpath = root.relativize(filePath).toString();
+        final String transformedFilePath = "-" + (safeRoot + subpath).replace(File.separator, "-");
+
+        if (LOCKFILE_PREFIX.length() + transformedFilePath.length() < 256) {
             path = Paths.get(getCachePath(), "file-locks", LOCKFILE_PREFIX.concat(transformedFilePath));
+        } else {
+            path = Paths.get(getCachePath(),"file-locks", LOCKFILE_PREFIX.concat( DigestUtils.md5Hex(filePathString)));
         }
         return path.toFile();
     }

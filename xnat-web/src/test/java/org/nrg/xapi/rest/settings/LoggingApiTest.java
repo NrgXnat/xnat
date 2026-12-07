@@ -22,6 +22,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.Assume;
+import org.apache.commons.lang3.SystemUtils;
 
 /**
  * Verifies that the log-download endpoint confines the requested {@code path} to the XNAT logs directory,
@@ -38,9 +39,9 @@ public class LoggingApiTest {
 
     @Before
     public void setUp() throws IOException {
-        home    = Files.createTempDirectory("xnat-home").toRealPath();
-        logs    = Files.createDirectories(home.resolve("logs"));
-        config  = Files.createDirectories(home.resolve("config"));
+        home = Files.createTempDirectory("xnat-home").toRealPath();
+        logs = Files.createDirectories(home.resolve("logs"));
+        config = Files.createDirectories(home.resolve("config"));
         Files.write(config.resolve("xnat-conf.properties"), "datasource.password=secret".getBytes());
         outside = Files.createTempDirectory("xnat-outside").toRealPath();
         Files.write(outside.resolve("secret.txt"), "top secret".getBytes());
@@ -51,7 +52,10 @@ public class LoggingApiTest {
         for (final Path root : new Path[]{home, outside}) {
             if (root != null && Files.exists(root)) {
                 Files.walk(root).sorted(Comparator.reverseOrder()).forEach(p -> {
-                    try { Files.deleteIfExists(p); } catch (IOException ignored) { }
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException ignored) {
+                    }
                 });
             }
         }
@@ -82,21 +86,21 @@ public class LoggingApiTest {
         // The configuration directory sits next to logs under XNAT home; its files (e.g. database
         // credentials) must not be reachable through the log-download endpoint.
         assertThrows(IllegalArgumentException.class,
-                     () -> LoggingApi.resolveLogPathWithinLogsFolder(logs, config.toString()));
+                () -> LoggingApi.resolveLogPathWithinLogsFolder(logs, config.toString()));
         assertThrows(IllegalArgumentException.class,
-                     () -> LoggingApi.resolveLogPathWithinLogsFolder(logs, config.resolve("xnat-conf.properties").toString()));
+                () -> LoggingApi.resolveLogPathWithinLogsFolder(logs, config.resolve("xnat-conf.properties").toString()));
     }
 
     @Test
     public void rejectsAbsolutePathOutsideLogsFolder() {
         assertThrows(IllegalArgumentException.class,
-                     () -> LoggingApi.resolveLogPathWithinLogsFolder(logs, outside.resolve("secret.txt").toString()));
+                () -> LoggingApi.resolveLogPathWithinLogsFolder(logs, outside.resolve("secret.txt").toString()));
     }
 
     @Test
     public void rejectsTraversalEscapingLogsFolder() {
         assertThrows(IllegalArgumentException.class,
-                     () -> LoggingApi.resolveLogPathWithinLogsFolder(logs, logs.resolve("../config").toString()));
+                () -> LoggingApi.resolveLogPathWithinLogsFolder(logs, logs.resolve("../config").toString()));
     }
 
     @Test
@@ -104,7 +108,7 @@ public class LoggingApiTest {
         // "logs-evil" must not be treated as inside "logs".
         final Path evil = Files.createDirectories(home.resolve("logs-evil"));
         assertThrows(IllegalArgumentException.class,
-                     () -> LoggingApi.resolveLogPathWithinLogsFolder(logs, evil.toString()));
+                () -> LoggingApi.resolveLogPathWithinLogsFolder(logs, evil.toString()));
     }
 
     @Test
@@ -114,8 +118,11 @@ public class LoggingApiTest {
 
         try {
             Files.createSymbolicLink(link, outside);
-        } catch(FileSystemException fse) {
-            Assume.assumeNoException("No permission to create symlinks on this file system; if this is Windows, have you turned on Developer Mode?", fse);
+        } catch (FileSystemException fse) {
+            if (!SystemUtils.IS_OS_WINDOWS) {
+                throw fse;
+            }
+            Assume.assumeNoException("No permission to create symlinks; is Developer Mode on?", fse);
         }
 
         assertThrows(IllegalArgumentException.class,

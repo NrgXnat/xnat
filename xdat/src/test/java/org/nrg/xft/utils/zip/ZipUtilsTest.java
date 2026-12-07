@@ -160,7 +160,7 @@ public class ZipUtilsTest {
         final File sourceFile = new File(dir, "script.sh");
         org.apache.commons.io.FileUtils.writeStringToFile(sourceFile, "#!/bin/sh\necho hi\n", StandardCharsets.UTF_8);
         Assume.assumeTrue("test requires a file system that supports the executable permission bit", java.nio.file.Files.getFileStore(sourceFile.toPath()).supportsFileAttributeView("posix"));
-        sourceFile.setExecutable(true, false);
+        Assume.assumeTrue("could not mark the source file executable", sourceFile.setExecutable(true, false));
         return sourceFile;
     }
 

@@ -5,6 +5,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.nrg.dicom.mizer.service.StagingDirectoryResolver;
+import org.apache.commons.lang3.SystemUtils;
 
 import java.io.File;
 import java.nio.file.FileSystemException;
@@ -27,12 +28,12 @@ public class SameVolumeStagingDirectoryResolverTest {
     private final StagingDirectoryResolver fallback = dicomFile -> elsewhere;
 
     private SameVolumeStagingDirectoryResolver resolver(final String... roots) throws Exception {
-        archive    = folder.newFolder("archive");
+        archive = folder.newFolder("archive");
         prearchive = folder.newFolder("prearchive");
-        elsewhere  = folder.newFolder("fallback");
+        elsewhere = folder.newFolder("fallback");
         final List<String> configured = roots.length == 0
-                                        ? Arrays.asList(archive.getPath(), prearchive.getPath())
-                                        : Arrays.asList(roots);
+                ? Arrays.asList(archive.getPath(), prearchive.getPath())
+                : Arrays.asList(roots);
         return new SameVolumeStagingDirectoryResolver(() -> configured, fallback);
     }
 
@@ -62,7 +63,7 @@ public class SameVolumeStagingDirectoryResolverTest {
 
         assertEquals(elsewhere, resolver.resolve(file));
         assertTrue("no staging directory should appear at a root the file is not under",
-                   !new File(archive, SameVolumeStagingDirectoryResolver.STAGING_DIRECTORY_NAME).exists());
+                !new File(archive, SameVolumeStagingDirectoryResolver.STAGING_DIRECTORY_NAME).exists());
     }
 
     @Test
@@ -82,8 +83,11 @@ public class SameVolumeStagingDirectoryResolverTest {
         final Path link = folder.getRoot().toPath().resolve("archive-link");
         try {
             Files.createSymbolicLink(link, archive.toPath());
-        } catch(FileSystemException fse) {
-            Assume.assumeNoException("No permission to create symlinks on this file system; if this is Windows, have you turned on Developer Mode?", fse);
+        } catch (FileSystemException fse) {
+            if (!SystemUtils.IS_OS_WINDOWS) {
+                throw fse;
+            }
+            Assume.assumeNoException("No permission to create symlinks; is Developer Mode on?", fse);
         }
         final SameVolumeStagingDirectoryResolver throughLink = new SameVolumeStagingDirectoryResolver(
                 () -> Arrays.asList(link.toString()), fallback);

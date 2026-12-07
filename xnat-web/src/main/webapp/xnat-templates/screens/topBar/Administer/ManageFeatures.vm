@@ -1,5 +1,5 @@
 <!-- Sequence: 89 -->
 
-#if($user.isSiteAdmin() && $siteConfig.getBooleanValue("uiShowAdminManageSiteFeatures"))
+#if($isSiteAdmin && $siteConfig.getBooleanValue("uiShowAdminManageSiteFeatures"))
 <li><a href="$link.setPage("ManageFeatures.vm")">Manage Features</a></li>
 #end

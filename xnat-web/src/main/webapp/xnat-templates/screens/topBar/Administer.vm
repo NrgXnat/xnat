@@ -2,6 +2,8 @@
 
 <li id="administer_link"><a href="#adminbox">Administer</a>
     <ul class="administer_link_list">
+        ## Read the role tables once for all menu items, not the roles cached on the user object at sign-in.
+        #set($isSiteAdmin = $turbineUtils.isSiteAdmin($user))
         #addGlobalCustomScreens("topBar/Administer")
     </ul>
 </li>

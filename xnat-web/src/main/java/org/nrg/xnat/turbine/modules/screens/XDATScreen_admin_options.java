@@ -12,9 +12,9 @@ package org.nrg.xnat.turbine.modules.screens;
 import org.apache.log4j.Logger;
 import org.apache.turbine.util.RunData;
 import org.apache.velocity.context.Context;
-import org.nrg.xdat.turbine.modules.screens.SecureScreen;
+import org.nrg.xdat.turbine.modules.screens.AdminScreen;
 
-public class XDATScreen_admin_options extends SecureScreen  {
+public class XDATScreen_admin_options extends AdminScreen  {
     public final static Logger logger = Logger.getLogger(XDATScreen_admin_options.class);
     @Override
     protected void doBuildTemplate(RunData data, Context context) throws Exception {

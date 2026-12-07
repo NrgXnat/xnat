@@ -48,6 +48,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static org.nrg.xdat.preferences.SiteConfigPreferences.SITE_URL;
@@ -105,8 +106,9 @@ public class SiteConfigApi extends AbstractXapiRestController {
         } else {
             log.debug("User {} requested the site configuration.", username);
         }
+        final Predicate<String> canRead = _access.readablePreferences(user);
         return _preferences.entrySet().stream()
-                .filter(entry -> _access.canRead(user, entry.getKey()))
+                .filter(entry -> canRead.test(entry.getKey()))
                 .collect(Collectors.toMap(Map.Entry::getKey,
                         entry -> ObjectUtils.defaultIfNull(entry.getValue(), "")));
     }

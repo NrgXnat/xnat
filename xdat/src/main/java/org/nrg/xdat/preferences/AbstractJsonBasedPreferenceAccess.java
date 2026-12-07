@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JavaType;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.nrg.framework.services.SerializerService;
+import org.nrg.xdat.security.helpers.Roles;
 import org.nrg.xft.security.UserI;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.io.Resource;
@@ -14,9 +15,8 @@ import java.io.InputStream;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
-
-import static org.nrg.xdat.security.helpers.Users.AUTHORITY_ADMIN;
 
 @Slf4j
 public abstract class AbstractJsonBasedPreferenceAccess implements PreferenceAccess {
@@ -51,14 +51,33 @@ public abstract class AbstractJsonBasedPreferenceAccess implements PreferenceAcc
 
     /**
      * {@inheritDoc}
+     * <p>
+     * Reads the role tables on each call. To check more than one preference for the same user, call
+     * {@link #readablePreferences(UserI)} once and apply the returned test to each preference.
      */
     @Override
     public boolean canRead(final UserI user, final String preference) {
-        // Admin can access them all so no need to look further.
-        if (user.getAuthorities().contains(AUTHORITY_ADMIN)) {
-            return true;
-        }
+        return readablePreferences(user).test(preference);
+    }
 
-        return user.isGuest() ? accessLevels.get(KEY_PUBLIC).contains(preference) : accessLevels.get(KEY_AUTHENTICATED).contains(preference);
+    /**
+     * Gets a test for the preferences the user can read. Whether the user is a site administrator is read from the
+     * role tables once, when this method is called, and not from the authorities cached on the user object, which
+     * keep the value they had at sign-in. Call this method once per request and apply the returned test to each
+     * preference: {@link #canRead(UserI, String)} reads the role tables on every call.
+     *
+     * @param user The user object to check
+     *
+     * @return A test that returns true for each preference the user can read.
+     */
+    public Predicate<String> readablePreferences(final UserI user) {
+        if (user.isGuest()) {
+            return accessLevels.get(KEY_PUBLIC)::contains;
+        }
+        // Admin can access them all so no need to look further.
+        if (Roles.isSiteAdmin(user)) {
+            return preference -> true;
+        }
+        return accessLevels.get(KEY_AUTHENTICATED)::contains;
     }
 }

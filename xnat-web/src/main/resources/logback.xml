@@ -596,6 +596,10 @@
     <logger name="org.nrg.xnat.initialization.tasks" additivity="false" level="WARN">
         <appender-ref ref="tasks"/>
     </logger>
+    <!-- The hash indexes this task drops after an upgrade are listed in one INFO line, so it's held at INFO. -->
+    <logger name="org.nrg.xnat.initialization.tasks.DropLowCardinalityHashIndexes" additivity="false" level="INFO">
+        <appender-ref ref="tasks"/>
+    </logger>
     <logger name="avalon" additivity="false" level="ERROR">
         <appender-ref ref="avalon"/>
     </logger>

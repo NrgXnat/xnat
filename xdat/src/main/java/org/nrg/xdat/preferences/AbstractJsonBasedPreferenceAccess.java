@@ -51,6 +51,9 @@ public abstract class AbstractJsonBasedPreferenceAccess implements PreferenceAcc
 
     /**
      * {@inheritDoc}
+     * <p>
+     * Reads the role tables on each call. To check more than one preference for the same user, call
+     * {@link #readablePreferences(UserI)} once and apply the returned test to each preference.
      */
     @Override
     public boolean canRead(final UserI user, final String preference) {

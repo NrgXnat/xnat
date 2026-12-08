@@ -28,7 +28,10 @@ import java.util.List;
 
 /**
  * The Class XnatTaskServiceImpl.
+ *
+ * @deprecated {@link XnatTaskService} is deprecated. Kept for plugins for now, and will be removed in a later release.
  */
+@Deprecated
 @Service
 @Slf4j
 public class XnatTaskServiceImpl implements XnatTaskService {

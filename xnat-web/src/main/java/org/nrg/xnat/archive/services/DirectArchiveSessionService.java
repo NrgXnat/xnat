@@ -82,6 +82,12 @@ public interface DirectArchiveSessionService {
     void triggerArchive(@Nonnull SessionData session) throws ClientException, ServerException;
 
     /**
+     * Completes the merge workflows of direct-archive merges this node has done, once no new files have arrived for
+     * them within the timeout. They are tracked in this node's memory, so every node must call this for its own.
+     */
+    void completePendingMergeWorkflows();
+
+    /**
      * As {@link #triggerArchive(SessionData)}, on behalf of a user; with {@code force}, which only a site admin may
      * set, the session is re-queued for building from any status except a delete in progress, to retry a session a
      * dead worker left queued, building or archiving. Nothing verifies that no worker is still processing it.

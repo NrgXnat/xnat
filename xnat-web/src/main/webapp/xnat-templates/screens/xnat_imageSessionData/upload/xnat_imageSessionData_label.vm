@@ -1,7 +1,7 @@
 
 <tr>
   <th align="left">$displayManager.getSingularDisplayNameForImageSession()</th>
-  <td><input type="text" id="$!item.getXSIType()/label" name="$!item.getXSIType()/label" value="$!item.getProperty("label")"  onchange="this.verified=false;this.value=fixSpaces(this.value);" onblur="if(this.value!='')verifyExptId(this);"/></td>
+  <td><input type="text" id="$!item.getXSIType()/label" name="$!item.getXSIType()/label" value="#escapeCleanHTML($!item.getProperty("label"))"  onchange="this.verified=false;this.value=fixSpaces(this.value);" onblur="if(this.value!='')verifyExptId(this);"/></td>
  </tr>
  <input type="hidden" id="$!item.getXSIType()/ID" name="$!item.getXSIType()/ID"/>
  <script>

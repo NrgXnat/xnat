@@ -274,7 +274,10 @@ public class FileResource extends ItemResource {
 							return;
 						}
 						
-						File f = new File(catalogData.catPath, entry.getUri());
+						// A catalog entry names a file under the catalog's own folder. The path comes from the catalog
+						// file, and one that climbs out of that folder is refused. Links are followed as before, so a
+						// file linked into the folder from other storage is still served.
+						File f = org.nrg.xft.utils.FileUtils.resolveWithinAsWritten(new File(catalogData.catPath), entry.getUri());
 						
 						if(f.exists()){
 							FileUtils.DeleteFile(f);
@@ -293,6 +296,9 @@ public class FileResource extends ItemResource {
 					}else{
 						this.getResponse().setStatus(Status.CLIENT_ERROR_FORBIDDEN,"User account doesn't have permission to modify this session.");
 					}
+				} catch (org.nrg.xft.utils.UnsafePathException e) {
+					log.warn("Refused a catalog entry whose path leads outside of its catalog: {}", e.getMessage());
+					this.getResponse().setStatus(Status.CLIENT_ERROR_NOT_FOUND,"Unable to identify specified file.");
 				} catch (Exception e) {
 					this.getResponse().setStatus(Status.SERVER_ERROR_INTERNAL,e.getMessage());
 				}
@@ -366,12 +372,18 @@ public class FileResource extends ItemResource {
 				if(entry==null){
 					this.getResponse().setStatus(Status.CLIENT_ERROR_NOT_FOUND,"Unable to identify specified file.");
 				}else{
-					File f = new File(catalogData.catPath, entry.getUri());
+					// A catalog entry names a file under the catalog's own folder. The path comes from the catalog
+					// file, and one that climbs out of that folder is refused. Links are followed as before, so a
+					// file linked into the folder from other storage is still served.
+					File f = org.nrg.xft.utils.FileUtils.resolveWithinAsWritten(new File(catalogData.catPath), entry.getUri());
 					return representFile(f,mt);
 				}
-				
+
 			} catch (ElementNotFoundException e) {
 	            log.error("", e);
+			} catch (org.nrg.xft.utils.UnsafePathException e) {
+				log.warn("Refused a catalog entry whose path leads outside of its catalog: {}", e.getMessage());
+				this.getResponse().setStatus(Status.CLIENT_ERROR_NOT_FOUND,"Unable to identify specified file.");
 			}
 		}else{
 			this.getResponse().setStatus(Status.CLIENT_ERROR_NOT_FOUND,"Unable to find the specified catalog.");

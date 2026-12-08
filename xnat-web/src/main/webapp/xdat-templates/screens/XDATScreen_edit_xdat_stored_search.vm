@@ -174,7 +174,7 @@ function verifySecurity(){
 
 							<TR><TD>description</TD><TD>
 
-							<textarea name="xdat:stored_search/description" rows="3" cols="50" style="text-align:left;">$!item.getStringProperty("xdat:stored_search/description")</textarea></TD></TR>
+							<textarea name="xdat:stored_search/description" rows="3" cols="50" style="text-align:left;">#escapeCleanHTML($!item.getStringProperty("xdat:stored_search/description"))</textarea></TD></TR>
 
 
 
@@ -220,7 +220,7 @@ function verifySecurity(){
 
 							#if ($item.getProperty("xdat:stored_search/sort_by/field_ID"))
 
-								<input ID="SORT_FIELD" type="text" name="xdat:stored_search/sort_by/field_ID" value="$item.getProperty("xdat:stored_search/sort_by/field_ID")"/>
+								<input ID="SORT_FIELD" type="text" name="xdat:stored_search/sort_by/field_ID" value="#escapeCleanHTML($item.getProperty("xdat:stored_search/sort_by/field_ID"))"/>
 
 							#else
 
@@ -369,7 +369,7 @@ function verifySecurity(){
 
 #end
 
-		<input size="5" id="xdat:stored_search/search_field[$xdat_search_field_1_COUNTER]/sequence" type="text" name="xdat:stored_search/search_field[$xdat_search_field_1_COUNTER]/sequence" value="$!item.getProperty("xdat:stored_search/search_field[$xdat_search_field_1_COUNTER]/sequence")"/>
+		<input size="5" id="xdat:stored_search/search_field[$xdat_search_field_1_COUNTER]/sequence" type="text" name="xdat:stored_search/search_field[$xdat_search_field_1_COUNTER]/sequence" value="#escapeCleanHTML($!item.getProperty("xdat:stored_search/search_field[$xdat_search_field_1_COUNTER]/sequence"))"/>
 
 </TD>
 

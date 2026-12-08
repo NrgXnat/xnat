@@ -11,6 +11,9 @@ package org.nrg.xnat.security;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
+import com.google.common.collect.ImmutableList;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -32,6 +35,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.codec.Base64;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -47,6 +51,9 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 @SuppressWarnings({"SqlDialectInspection", "SqlNoDataSourceInspection", "unused", "SameParameterValue", "SqlResolve"})
 @Slf4j
@@ -82,6 +89,34 @@ public class XnatExpiredPasswordFilter extends OncePerRequestFilter {
 
         response.addCookie(cookie);
         log.debug("Updated session expiration time cookie '{}' to value '{}'.", cookie.getName(), cookie.getValue());
+
+        // A session holds the user as they were at login. If the account was enabled then and has been disabled
+        // since, the session is over: nothing further down looks at the account again once the session has passed
+        // the password check.
+        final UserI sessionUser = sessionUser();
+        if (sessionUser != null && !sessionUser.isGuest() && sessionUser.isEnabled() && isDisabledNow(sessionUser.getUsername())) {
+            log.info("Ending a session of the user {}, whose account has been disabled since the session began.", sessionUser.getUsername());
+            try {
+                session.invalidate();
+            } catch (IllegalStateException ignored) {
+                // Already invalidated.
+            }
+            SecurityContextHolder.clearContext();
+            response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "This account has been disabled.");
+            return;
+        }
+
+        // An account that XNAT disabled for inactivity may still log in, so that its owner can have it reactivated.
+        // Its session may make only the requests of that flow, and goes to the inactive account page for anything
+        // else. This comes before the checks below, which go by what the session holds and by the referrer.
+        if (sessionUser != null && !sessionUser.isGuest() && !sessionUser.isEnabled()) {
+            if (isAllowedForDisabledAccount(request)) {
+                chain.doFilter(request, response);
+            } else {
+                response.sendRedirect(TurbineUtils.GetFullServerPath() + inactiveAccountPath);
+            }
+            return;
+        }
 
         final String                  referer         = request.getHeader("Referer");
         final Object                  passwordExpired = session.getAttribute("expired");
@@ -173,15 +208,12 @@ public class XnatExpiredPasswordFilter extends OncePerRequestFilter {
                     final boolean isLoginLogoutRequest = StringUtils.endsWithAny(uri, logoutDestination, loginPath, loginDestination);
                     //If you're already on the change password page, continue on without redirect.
                     final boolean isChangePassword = !isLoginLogoutRequest && isEnabled && (shortUri.endsWith(changePasswordPath) || uri.endsWith(changePasswordDestination));
-                    //If you're already on the inactive account page or reactivating an account, continue on without redirect.
-                    final boolean isInactiveOrReactivating = !isLoginLogoutRequest && !isChangePassword && !isEnabled &&
-                                                             (StringUtils.endsWithAny(uri, inactiveAccountPath, inactiveAccountDestination, emailVerificationPath, emailVerificationDestination) ||
-                                                              StringUtils.endsWithAny(referer, inactiveAccountPath, inactiveAccountDestination));
+                    // A session whose account is disabled was held to the reactivation flow above, by its path alone.
                     //If you're on a request within the change password page, continue on without redirect.
-                    final boolean isOnChangePassword = !isLoginLogoutRequest && !isChangePassword && !isInactiveOrReactivating &&
+                    final boolean isOnChangePassword = !isLoginLogoutRequest && !isChangePassword && isEnabled &&
                                                        (StringUtils.endsWith(shortRefererPath, changePasswordPath) || StringUtils.endsWithAny(referer, changePasswordDestination, logoutDestination));
 
-                    if (isLoginLogoutRequest || isChangePassword || isInactiveOrReactivating || isOnChangePassword) {
+                    if (isLoginLogoutRequest || isChangePassword || isOnChangePassword) {
                         chain.doFilter(request, response);
                     } else {
                         if (user.getAuthorization() != null && user.getAuthorization().getAuthMethod().equals(XdatUserAuthService.LDAP)) {
@@ -202,6 +234,146 @@ public class XnatExpiredPasswordFilter extends OncePerRequestFilter {
                 }
             }
         }
+    }
+
+    /**
+     * Gets the user of the request for the check on disabled accounts. That check is extra: when the user can't be
+     * worked out, the request goes on to the code that was here before, which copes with that in its own way.
+     *
+     * @return The user, or null if it could not be determined.
+     */
+    private UserI sessionUser() {
+        try {
+            return XDAT.getUserDetails();
+        } catch (RuntimeException e) {
+            log.debug("Unable to get the user of the request, so not checking whether the account is still enabled", e);
+            return null;
+        }
+    }
+
+    /**
+     * Tells whether an account is disabled in the database right now.
+     *
+     * <p>Only the answer "still enabled" is remembered, and only for {@link #ENABLED_CHECK_SECONDS} seconds, so an
+     * open session costs one small query in that time and not one per request. That is also the longest a session on
+     * another server of a cluster can outlive its account: on the server where the account is disabled, the
+     * session registry ends the session at once. The answer "disabled" is never remembered, so an account that is
+     * enabled again can be used straight away.</p>
+     *
+     * @param username The account.
+     *
+     * @return <b>true</b> if the account exists and is disabled, <b>false</b> otherwise, including when the check
+     *         itself fails: a database that can't be read must not log everybody out.
+     */
+    boolean isDisabledNow(final String username) {
+        if (StringUtils.isBlank(username) || _enabledAccounts.getIfPresent(username) != null) {
+            return false;
+        }
+        try {
+            final boolean disabled = isDisabled(_jdbcTemplate.queryForList(QUERY_USER_ENABLED, new MapSqlParameterSource("username", username), Integer.class));
+            if (!disabled) {
+                _enabledAccounts.put(username, Boolean.TRUE);
+            }
+            return disabled;
+        } catch (Exception e) {
+            log.warn("Unable to check whether the account {} is still enabled", username, e);
+            return false;
+        }
+    }
+
+    /**
+     * Reads the result of {@link #QUERY_USER_ENABLED}: the enabled column of the one account with that login.
+     *
+     * @param enabled The values the query returned.
+     *
+     * @return <b>true</b> only if there is an account and its enabled column is 0.
+     */
+    static boolean isDisabled(final List<Integer> enabled) {
+        return enabled != null && !enabled.isEmpty() && enabled.get(0) != null && enabled.get(0) == 0;
+    }
+
+    /**
+     * Tells whether a session whose account is disabled may make a request. XNAT lets an account that it disabled for
+     * inactivity log in, so that its owner can ask for the email that reactivates it. The session may make the
+     * requests of that flow and no others:
+     *
+     * <ul>
+     *     <li>the inactive account page and its action, the email verification page, the login page and logging out,
+     *     when the path alone names the screen and action (see {@link #leavesScreenAndActionToPath(HttpServletRequest)})</li>
+     *     <li>the service that sends the verification email</li>
+     *     <li>reading what these pages load: the files in the folders of scripts, styles, themes and images, and the
+     *     reads in {@link #DISABLED_ACCOUNT_READS}</li>
+     * </ul>
+     *
+     * <p>The login action is not among them. The login page posts to /login, which is handled before this filter, and
+     * the action called without a username and password does nothing, after which Turbine shows the home page.</p>
+     *
+     * <p>A request is judged by its path as the servlet container dispatches it, and the whole path has to match.
+     * Headers such as the referrer don't count.</p>
+     *
+     * @param request The request.
+     *
+     * @return <b>true</b> if the request may go on, <b>false</b> if it goes to the inactive account page.
+     */
+    private boolean isAllowedForDisabledAccount(final HttpServletRequest request) {
+        final String path = getApplicationPath(request);
+        if (StringUtils.equalsAny(path, inactiveAccountPath, inactiveAccountDestination, emailVerificationPath, loginPath, logoutDestination)) {
+            return leavesScreenAndActionToPath(request);
+        }
+        if (StringUtils.equals(path, emailVerificationDestination)) {
+            return true;
+        }
+        return StringUtils.equalsAny(request.getMethod(), "GET", "HEAD") && (DISABLED_ACCOUNT_READS.contains(path) || isFileInAssetFolder(path));
+    }
+
+    /**
+     * Gets the path of a request within the application as the servlet container dispatches it: the servlet path and
+     * the path info. These leave out the context path and the query string, and the container has decoded them and
+     * worked out their "." and ".." parts.
+     *
+     * @param request The request.
+     *
+     * @return The path of the request within the application.
+     */
+    private static String getApplicationPath(final HttpServletRequest request) {
+        return StringUtils.defaultString(request.getServletPath()) + StringUtils.defaultString(request.getPathInfo());
+    }
+
+    /**
+     * Tells whether the path of a request to a Turbine page or action alone names its screen and action. Turbine takes
+     * the template, the screen and the action from the query string and the form before it looks at the path, so a
+     * request with one of those parameters may get a screen or action other than the one its path names. Turbine
+     * reads the fields of a multipart form itself, where this filter can't see them, so a multipart request doesn't
+     * qualify either.
+     *
+     * @param request The request.
+     *
+     * @return <b>true</b> if the path alone names the screen and action of the request.
+     */
+    private static boolean leavesScreenAndActionToPath(final HttpServletRequest request) {
+        if (StringUtils.startsWithIgnoreCase(request.getContentType(), "multipart/")) {
+            return false;
+        }
+        final Enumeration<String> names = request.getParameterNames();
+        while (names.hasMoreElements()) {
+            // Turbine trims the name of a parameter and folds its case before it looks the parameter up.
+            if (StringUtils.equalsAnyIgnoreCase(StringUtils.trim(names.nextElement()), TURBINE_MODULE_PARAMETERS)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Tells whether a path names a file in one of the folders of scripts, styles, themes and images. A JSP in one of
+     * these folders is a page that the server runs, not a file that it sends as it is, so it doesn't count.
+     *
+     * @param path The path of the request within the application.
+     *
+     * @return <b>true</b> if the path names a file in one of the folders.
+     */
+    private static boolean isFileInAssetFolder(final String path) {
+        return StringUtils.startsWithAny(path, DISABLED_ACCOUNT_ASSET_FOLDERS) && !StringUtils.endsWithIgnoreCase(path, ".jsp") && !StringUtils.endsWithIgnoreCase(path, ".jspx");
     }
 
     public void setChangePasswordPath(String path) {
@@ -379,6 +551,15 @@ public class XnatExpiredPasswordFilter extends OncePerRequestFilter {
     private static final String QUERY_BY_INTERVAL              = "SELECT now() - password_updated > :interval::INTERVAL AS expired FROM xhbm_xdat_user_auth WHERE auth_user = :username AND auth_method = :authMethod";
     private static final String QUERY_BY_DATE                  = "SELECT to_date(:date, 'MM/DD/YYYY') BETWEEN password_updated AND now() AS expired FROM xhbm_xdat_user_auth WHERE auth_user = :username AND auth_method = :authMethod";
     private static final String QUERY_USER_ROLE_ENABLE         = "SELECT exists(SELECT id FROM xhbm_user_role WHERE username = :username AND role = :role AND enabled = 't')";
+    private static final String QUERY_USER_ENABLED             = "SELECT enabled FROM xdat_user WHERE login = :username";
+    private static final int    ENABLED_CHECK_SECONDS          = 30;
+
+    // What a session whose account is disabled may read besides the files in the asset folders. The pages it may see
+    // load the admin stylesheet, their footer and header show the build information and the site logo, and browsers
+    // ask for the site icon on their own.
+    private static final List<String> DISABLED_ACCOUNT_READS         = ImmutableList.of("/page/admin/style.css", "/favicon.ico", "/xapi/siteConfig/buildInfo", "/xapi/siteConfig/siteLogoPath");
+    private static final String[]     DISABLED_ACCOUNT_ASSET_FOLDERS = {"/scripts/", "/style/", "/themes/", "/images/"};
+    private static final String[]     TURBINE_MODULE_PARAMETERS      = {"action", "screen", "template"};
 
     private String changePasswordPath        = "";
     private String changePasswordDestination = "";
@@ -398,4 +579,5 @@ public class XnatExpiredPasswordFilter extends OncePerRequestFilter {
     private final NamedParameterJdbcTemplate _jdbcTemplate;
     private final AliasTokenService          _aliasTokenService;
     private final DateValidation             _dateValidation;
+    private final Cache<String, Boolean>     _enabledAccounts = CacheBuilder.newBuilder().expireAfterWrite(ENABLED_CHECK_SECONDS, TimeUnit.SECONDS).maximumSize(10000).build();
 }

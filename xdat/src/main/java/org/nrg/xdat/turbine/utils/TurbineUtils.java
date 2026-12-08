@@ -1481,6 +1481,93 @@ public class TurbineUtils {
         return (o == null) ? null : StringEscapeUtils.escapeEcmaScript(o);
     }
 
+    /**
+     * Makes a stored value safe to write between quotes in a script block of a page, as in
+     * <code>label: "$turbineUtils.escapeJsString($scan.getType())"</code>.
+     *
+     * <p>Use this, and not {@link #escapeJS(String)}, for a value somebody could have chosen. That method leaves
+     * <code>&lt;</code> alone, and the browser still reads some markup inside a script block. Here every character
+     * that means something to a script or to the HTML around it is written as a <code>&#92;uXXXX</code> escape:
+     * quotes, the backslash, the slash, the backtick, the angle brackets, the ampersand, the equals sign, control
+     * characters and the two Unicode line separators.</p>
+     *
+     * <p>A value saved from a form is stored with its XML entities encoded, so those are decoded first and the script
+     * gets the text the user typed. The script receives plain text: where it then puts that text into the page it
+     * has to escape it as HTML itself.</p>
+     *
+     * @param value The value.
+     *
+     * @return The escaped value, or null for a null value.
+     */
+    public static String escapeJsString(final String value) {
+        if (value == null) {
+            return null;
+        }
+        return jsString(StringEscapeUtils.unescapeXml(value));
+    }
+
+    /**
+     * Makes markup that has already been made safe as HTML safe to write between quotes in a script block, as in
+     * <code>stats = '$turbineUtils.escapeMarkupForJsString($scan.getFormattedReadableFileStats($user))'</code>.
+     *
+     * <p>This is {@link #escapeJsString(String)} without the decoding of entities. The script puts the markup into
+     * the page as it is, so an entity in it has to stay an entity: decoding <code>&amp;lt;</code> here would hand the
+     * page a real angle bracket.</p>
+     *
+     * @param markup The markup.
+     *
+     * @return The escaped markup, or null for null.
+     */
+    public static String escapeMarkupForJsString(final String markup) {
+        return markup == null ? null : jsString(markup);
+    }
+
+    /**
+     * Makes a stored value safe to write as text in HTML that Java code puts together, between tags or inside a
+     * quoted attribute. It does what the <code>#escapeCleanHTML</code> macro does for a template: entities from a
+     * form save are decoded first, so the user sees what was typed, and then every character that means something
+     * in HTML is encoded, both quotes included.
+     *
+     * @param value The value.
+     *
+     * @return The escaped value, or the empty string for a null.
+     */
+    public static String escapeHtmlText(final String value) {
+        if (value == null) {
+            return "";
+        }
+        return StringUtils.replace(StringEscapeUtils.escapeHtml4(StringEscapeUtils.unescapeHtml4(StringEscapeUtils.unescapeXml(value))), "'", "&#39;");
+    }
+
+    private static String jsString(final String text) {
+        final StringBuilder buffer = new StringBuilder(text.length() + 16);
+        for (int index = 0; index < text.length(); index++) {
+            final char character = text.charAt(index);
+            if (character < 0x20 || character == 0x7f || character == '\u2028' || character == '\u2029' || JS_STRING_ESCAPED.indexOf(character) >= 0) {
+                buffer.append(String.format("\\u%04x", (int) character));
+            } else {
+                buffer.append(character);
+            }
+        }
+        return buffer.toString();
+    }
+
+    /**
+     * Makes a value safe to write between single quotes in SQL text that a template puts together, as in
+     * <code>"... WHERE scanner = '$turbineUtils.escapeSqlText($scanner)'"</code>: every single quote in it is doubled.
+     *
+     * <p>A template has no way to bind a value, so a value it writes between quotes in a query goes through here.</p>
+     *
+     * @param value The value.
+     *
+     * @return The value with its quotes doubled, or the empty string for a null.
+     */
+    public static String escapeSqlText(final Object value) {
+        return value == null ? "" : StringUtils.remove(StringUtils.replace(value.toString(), "'", "''"), '\u0000');
+    }
+
+    private static final String JS_STRING_ESCAPED = "\\'\"`/<>&=";
+
     public static void setBannerMessage(final RunData data, final String message) {
         data.getSession().setAttribute("bannerMessage", message);
     }

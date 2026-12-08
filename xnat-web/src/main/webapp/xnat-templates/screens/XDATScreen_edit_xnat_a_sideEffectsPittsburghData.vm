@@ -93,7 +93,7 @@ $page.setVlinkColor($ui.vlink)
 <br>
 <div class="edit_header2">Notes</div>
 <br>
-<textarea name="xnat_a:sideEffectsPittsburghData.note" rows="4" cols="50" style="text-align:left;">$!notes</textarea>
+<textarea name="xnat_a:sideEffectsPittsburghData.note" rows="4" cols="50" style="text-align:left;">#escapeCleanHTML($!notes)</textarea>
 
 <hr>
 

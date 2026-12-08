@@ -190,7 +190,7 @@ $page.setVlinkColor($ui.vlink)
         <tr>
             #formLabel("Notes")
             <td>
-                <textarea class='nullable' name="${om.getXSIType()}.note" rows="4" cols="50" style="text-align:left;">$!notes</textarea>
+                <textarea class='nullable' name="${om.getXSIType()}.note" rows="4" cols="50" style="text-align:left;">#escapeCleanHTML($!notes)</textarea>
             </td>
         </tr>
     </table>

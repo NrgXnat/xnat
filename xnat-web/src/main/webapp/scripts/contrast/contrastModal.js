@@ -372,9 +372,10 @@
                     }
                 },
                 apply: function (ingredient) {
+                    // A stored value goes into its cell as text, and is read back from there when the form is saved.
                     return spawn('span.ingredient_name_span', {
                         title: ingredient,
-                        html: ingredient
+                        textContent: ingredient
                     });
                 }
             },
@@ -514,9 +515,10 @@
                     }
                 },
                 apply: function (adminVolume) {
+                    // Each stored value goes into its cell as text, and is read back from there when the form is saved.
                     return spawn('span.admin_volume_span', {
                         title: adminVolume,
-                        html: adminVolume
+                        textContent: adminVolume
                     });
                 }
             },
@@ -532,7 +534,7 @@
                     let formattedTime = handleTimeElement(adminStartTime)
                     return spawn('span.admin_start_time_span', {
                         title: formattedTime,
-                        html: formattedTime
+                        textContent: formattedTime
                     });
                 }
             },
@@ -548,7 +550,7 @@
                     let formattedTime = handleTimeElement(adminEndTime)
                     return spawn('span.admin_end_time_span', {
                         title: formattedTime,
-                        html: formattedTime
+                        textContent: formattedTime
                     });
                 }
             },
@@ -563,7 +565,7 @@
                 apply: function (adminDuration) {
                     return spawn('span.admin_duration_span', {
                         title: adminDuration,
-                        html: adminDuration
+                        textContent: adminDuration
                     });
                 }
             },
@@ -578,7 +580,7 @@
                 apply: function (adminFlowRate) {
                     return spawn('span.admin_flow_rate_span', {
                         title: adminFlowRate,
-                        html: adminFlowRate
+                        textContent: adminFlowRate
                     });
                 }
             },
@@ -666,9 +668,10 @@
                     }
                 },
                 apply: function (scan) {
+                    // The scan ID and the agent are stored values, so each goes into its cell as text.
                     return spawn('span', {
                         title: scan,
-                        html: scan
+                        textContent: scan
                     });
                 }
             },
@@ -683,7 +686,7 @@
                 apply: function (agent) {
                     return spawn('span', {
                         title: agent,
-                        html: agent
+                        textContent: agent
                     });
                 }
             },
@@ -805,7 +808,10 @@ function renderContrastForm(item) {
     item.ingredients = (item.ingredients==undefined)? new Array():item.ingredients;
     item.administrations = (item.administrations==undefined)? new Array():item.administrations;
 
-    form.appendChild(spawn('h3', scanDesc))
+    // The description holds the scan's type, which is stored data, so it goes in as text and not as markup.
+    const heading = document.createElement('h3');
+    heading.textContent = scanDesc === undefined || scanDesc === null ? '' : scanDesc;
+    form.appendChild(heading);
     form.appendChild(spawn('div|class="warning"',{'style': {visibility: 'hidden'}, 'id': 'warning'}));
     form.appendChild(createInputElement('Agent', 'agent required', 'agent_input', item.agent, 'text', 'Contrast or bolus agent administered.'));
     form.appendChild(createInputElement('Agent Number', 'agent', 'agent_number_input', item.agentNumber, 'text', 'Identifying number of the agent administered. The number shall be 1 for the first Item and increase by 1 for each subsequent Item.'));

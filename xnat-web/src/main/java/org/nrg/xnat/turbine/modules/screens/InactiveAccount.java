@@ -60,9 +60,17 @@ public class InactiveAccount extends VelocitySecureScreen {
                         {
                             userID = XDAT.getContextService().getBean(AliasTokenService.class).validateToken(alias,secret);
                             if(userID!=null){
-                                user = Users.getUser(userID);
-                                boolean forcePasswordChange = true;
-                                XDAT.loginUser(data, user, forcePasswordChange);
+                                // A token must not become a session for an account that is not enabled. No link
+                                // XNAT sends leads here with a token: those go to the VerifyEmail page. The page
+                                // is still shown, so the owner can ask for the reactivation email.
+                                final UserI owner = Users.getUser(userID);
+                                if (owner != null && owner.isEnabled()) {
+                                    user = owner;
+                                    boolean forcePasswordChange = true;
+                                    XDAT.loginUser(data, user, forcePasswordChange);
+                                } else {
+                                    AccessLogger.LogActionAccess(data, "Refused a token login on the inactive account page for the disabled account '" + userID + "'.");
+                                }
                             }
                             else{
                                 invalidInformation(data, context, "Login attempt failed. Please try again.");

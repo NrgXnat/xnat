@@ -838,10 +838,71 @@ public class BaseXnatExperimentdata extends AutoXnatExperimentdata implements Ar
 		}
     }
 
+    /**
+     * Refuses the label an item is given in a project it is shared into if it holds a quote, an angle bracket, a
+     * backslash or a control character. A share label is used in the same places as the primary label, which is
+     * checked too.
+     *
+     * @param label The label of the share. May be null.
+     *
+     * @throws ClientException When the label holds one of those characters. Its status is 400, and its message says
+     *                         what a label can't hold, so a REST caller gets both.
+     */
+    public static void checkShareLabel(final String label) throws ClientException {
+        if (!XftStringUtils.isPlainLabel(label)) {
+            throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST, "A label in a shared project cannot contain quotes, angle brackets, backslashes or control characters.");
+        }
+    }
+
+    /**
+     * Checks the label an experiment's share is being saved with, unless the experiment's stored share in that project
+     * already has exactly that label. Sites have share labels saved before labels were checked, and one of those must
+     * not stop its experiment from being saved again, so only a new or changed label is refused. A label that passes
+     * the check needs no lookup. An image assessor is an experiment, so its shares are checked this way too.
+     *
+     * @param experimentId The ID of the experiment the share belongs to. When it is blank, the share is treated as new.
+     * @param project      The project the share is in.
+     * @param label        The label it is being saved with. May be null.
+     *
+     * @throws ClientException When the label holds a character {@link #checkShareLabel(String)} refuses and the
+     *                         experiment's stored share in the project doesn't have that label.
+     */
+    public static void checkShareLabelIfChanged(final String experimentId, final String project, final String label) throws ClientException {
+        checkShareLabelUnlessStored("SELECT label FROM xnat_experimentdata_share WHERE sharing_share_xnat_experimentda_id = :owner AND project = :project", experimentId, project, label);
+    }
+
+    /**
+     * Refuses a label {@link #checkShareLabel(String)} refuses unless the owner's stored share in the project already
+     * has exactly that label. The stored share is found by its owner and its project, not by a key the share being
+     * saved may carry: a document written without the share's key is checked as one written with it, and the label
+     * compared is always the owner's own label in that project. A share without an owner or a project is treated as
+     * new.
+     *
+     * @param storedLabel The query for the label of an owner's share in a project. It binds <b>:owner</b> and
+     *                    <b>:project</b>.
+     * @param ownerId     The ID of the subject or experiment the share belongs to. May be blank.
+     * @param project     The project the share is in. May be blank.
+     * @param label       The label the share is being saved with. May be null.
+     *
+     * @throws ClientException When the label is refused.
+     */
+    static void checkShareLabelUnlessStored(final String storedLabel, final String ownerId, final String project, final String label) throws ClientException {
+        if (XftStringUtils.isPlainLabel(label)) {
+            return;
+        }
+        if (StringUtils.isNoneBlank(ownerId, project)
+            && XDAT.getNamedParameterJdbcTemplate().queryForList(storedLabel, new org.springframework.jdbc.core.namedparam.MapSqlParameterSource("owner", ownerId).addValue("project", project), String.class).contains(label)) {
+            return;
+        }
+        checkShareLabel(label);
+    }
+
     public void checkUniqueLabel() throws Exception{
 		if(!StringUtils.isBlank(this.getLabel())){
-			Long count=(Long)PoolDBUtils.ReturnStatisticQuery("SELECT COUNT(*) FROM (SELECT label, ID FROM xnat_experimentData WHERE label='%1$s' AND ID !='%2$s' AND project='%3$s' UNION SELECT label, sharing_share_xnat_experimentda_id AS ID FROM xnat_experimentData_share WHERE label='%1$s' AND sharing_share_xnat_experimentda_id !='%2$s' AND project='%3$s') SRCH".formatted(this.getLabel(), this.getId(), this.getProject()), "count", this.getDBName(), "system");
-			if(count>0){
+			// The project is bound, like the label and the ID.
+			final Long count = XDAT.getNamedParameterJdbcTemplate().queryForObject("SELECT COUNT(*) FROM (SELECT label, ID FROM xnat_experimentData WHERE label = :label AND ID != :id AND project = :project UNION SELECT label, sharing_share_xnat_experimentda_id AS ID FROM xnat_experimentData_share WHERE label = :label AND sharing_share_xnat_experimentda_id != :id AND project = :project) SRCH",
+					new org.springframework.jdbc.core.namedparam.MapSqlParameterSource("label", getLabel()).addValue("id", getId()).addValue("project", getProject()), Long.class);
+			if(count != null && count>0){
 				throw new ClientException(Status.CLIENT_ERROR_CONFLICT,"Conflict: Duplicate experiment label",new Exception());
 			}
 		}
@@ -855,6 +916,10 @@ public class BaseXnatExperimentdata extends AutoXnatExperimentdata implements Ar
         checkIsValidID(this.getId());
 
         checkIsValidID(this.getLabel());
+
+        for (final XnatExperimentdataShareI share : getSharing_share()) {
+            checkShareLabelIfChanged(getId(), share.getProject(), share.getLabel());
+        }
 
         final XnatProjectdata proj = getPrimaryProject(false);
         if (proj == null) {

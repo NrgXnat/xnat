@@ -144,20 +144,7 @@ public class TriageApprovalRestlet extends SecureResource {
 					this.getResponse().setStatus(Status.CLIENT_ERROR_BAD_REQUEST, "Missing dest path");
 					return;
 				}
-				DataURIA uriSource=convertKey(src);
-				ResourceURII uriDestination=convertValue(dest);
-				
-	        	
-				if(!canEditSource(uriSource)){
-					this.getResponse().setStatus(Status.CLIENT_ERROR_FORBIDDEN, "Unauthorized");
-					return;
-				}
-				
-				if(!canEditDestination(uriDestination)){
-					this.getResponse().setStatus(Status.CLIENT_ERROR_FORBIDDEN, "Unauthorized");
-					return;
-				}
-				moves.put(uriSource, uriDestination);
+				moves.put(convertKey(src), convertValue(dest));
 			}
 			
 			if(moves.size()==0){
@@ -165,6 +152,14 @@ public class TriageApprovalRestlet extends SecureResource {
 				return;
 			}
 			
+			// Every move is checked before any is made, whether it was given as src and dest or as a parameter named
+			// by its source.
+			for(Entry<URIManager.DataURIA, ResourceURII> entry: moves.entrySet()){
+				if(!canEditSource(entry.getKey()) || !canEditDestination(entry.getValue())){
+					this.getResponse().setStatus(Status.CLIENT_ERROR_FORBIDDEN, "Unauthorized");
+					return;
+				}
+			}
 			
 			for(Entry<URIManager.DataURIA, ResourceURII> entry: moves.entrySet()){
 				boolean locked=this.getTriageService().isLocked(this.getUser(), this.getEventId(), overwrite, otherParams, entry.getKey(), entry.getValue());

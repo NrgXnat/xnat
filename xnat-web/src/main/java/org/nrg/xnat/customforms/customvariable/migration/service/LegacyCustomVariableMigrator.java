@@ -275,10 +275,11 @@ public class LegacyCustomVariableMigrator {
         if (!customFormsFeatureFlags.isCustomVariableMigrationEnabled()) {
             throw new CustomVariableMigrationException("Migration not enabled");
         }
-        String queryStr = QUERY.formatted(field_definition_id, field_definition_id);
         CustomVariableMigrationHelper helper = new CustomVariableMigrationHelper(template);
         log.info("Request for custom variable migration received " + field_definition_id + " from user " + user.getUsername());
-        List<LegacyCustomVariable> legacyCustomVariables = helper.doQuery(queryStr);
+        // The value from the URL is bound. It is compared with a text column and with a numeric one, so the numeric
+        // comparison gets a number: the value itself if it is one, and a number no row has if it is not.
+        List<LegacyCustomVariable> legacyCustomVariables = helper.doQuery(QUERY, field_definition_id, CustomVariableMigrationHelper.numericIdOf(field_definition_id));
         String tId = tracking_id;
         if (null == tracking_id) {
             tId = "LegacyCustom_(%s)_(%s)".formatted(field_definition_id, System.currentTimeMillis());
@@ -879,7 +880,7 @@ public class LegacyCustomVariableMigrator {
             + " left join xnat_datatypeprotocol d on d.xnat_abstractprotocol_id=a.xnat_abstractprotocol_id"
             + " left  join xnat_datatypeprotocol_fieldgroups df on d.xnat_abstractprotocol_id=df.xnat_datatypeprotocol_xnat_abstractprotocol_id"
             + " left  join xnat_fielddefinitiongroup f on df.xnat_fielddefinitiongroup_xnat_fielddefinitiongroup_id = f.xnat_fielddefinitiongroup_id"
-            + " where f.id != 'default'  and (f.id='%s' or f.xnat_fielddefinitiongroup_id = %s) group by a.xnat_projectdata_id, a.data_type, f.id, f.description, f.xnat_fielddefinitiongroup_id, df.xnat_datatypeprotocol_fieldgroups_id";
+            + " where f.id != 'default'  and (f.id = ? or f.xnat_fielddefinitiongroup_id = ?) group by a.xnat_projectdata_id, a.data_type, f.id, f.description, f.xnat_fielddefinitiongroup_id, df.xnat_datatypeprotocol_fieldgroups_id";
 
 
     private final JdbcTemplate template;

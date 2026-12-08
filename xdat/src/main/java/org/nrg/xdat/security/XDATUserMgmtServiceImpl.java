@@ -23,6 +23,7 @@ import org.nrg.xdat.security.user.exceptions.UserFieldMappingException;
 import org.nrg.xdat.security.user.exceptions.UserInitException;
 import org.nrg.xdat.security.user.exceptions.UserNotFoundException;
 import org.nrg.xdat.security.validators.PasswordValidator;
+import org.nrg.xdat.services.AliasTokenService;
 import org.nrg.xdat.services.XdatUserAuthService;
 import org.nrg.xdat.servlet.XDATServlet;
 import org.nrg.xdat.turbine.utils.PopulateItem;
@@ -38,6 +39,8 @@ import org.nrg.xft.utils.ValidationUtils.ValidationResultsI;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.security.core.session.SessionInformation;
+import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -287,6 +290,12 @@ public class XDATUserMgmtServiceImpl implements UserManagementServiceI {
                 throw new InvalidPermissionException("Unauthorized user modification attempt");
             }
 
+            // The account has just been switched off. Whatever it could still be used through goes with it. Every
+            // way of disabling an account ends up in this method, so this is the one place that has to do it.
+            if (existing.isEnabled() && !user.isEnabled()) {
+                revokeAccess(user.getLogin());
+            }
+
             // This means the password was actually updated, so reset the password updated date and failed login attempts.
             if (!StringUtils.equals(existing.getPassword(), user.getPassword())) {
                 final XdatUserAuth auth = getXdatUserAuthService().getUserByNameAndAuth(user.getLogin(), XdatUserAuthService.LOCALDB, "");
@@ -301,6 +310,55 @@ public class XDATUserMgmtServiceImpl implements UserManagementServiceI {
     @Override
     public void save(final UserI user, final UserI authenticatedUser, final boolean overrideSecurity, final EventMetaI event) throws Exception {
         save(user, authenticatedUser, overrideSecurity, event, null);
+    }
+
+    /**
+     * Takes away the ways a disabled account could still be used: its alias tokens, and the sessions it has open on
+     * this server. A token is accepted as a login, and an open session goes on working, whatever the account's
+     * enabled flag says, so both are ended when the account is disabled.
+     *
+     * <p>Not every session is in this server's registry: those on other servers of a cluster are not, and neither
+     * are those begun by a route that doesn't register them. {@code XnatExpiredPasswordFilter} ends those on their
+     * next request.</p>
+     *
+     * @param login The account that was disabled.
+     */
+    void revokeAccess(final String login) {
+        try {
+            XDAT.getContextService().getBean(AliasTokenService.class).deactivateAllTokensForUser(login);
+        } catch (Exception e) {
+            log.error("Unable to deactivate the alias tokens of the disabled account {}", login, e);
+        }
+        try {
+            final SessionRegistry registry = XDAT.getContextService().getBeanSafely(SessionRegistry.class);
+            if (registry != null) {
+                expireSessions(registry, login);
+            }
+        } catch (Exception e) {
+            log.error("Unable to end the sessions of the disabled account {}", login, e);
+        }
+    }
+
+    /**
+     * Marks every session a user has in the registry as expired. The session filter then refuses its next request.
+     *
+     * @param registry The session registry.
+     * @param login    The user.
+     *
+     * @return The number of sessions that were expired.
+     */
+    static int expireSessions(final SessionRegistry registry, final String login) {
+        int expired = 0;
+        for (final Object principal : registry.getAllPrincipals()) {
+            final String name = principal instanceof UserI ? ((UserI) principal).getUsername() : principal instanceof String ? (String) principal : null;
+            if (StringUtils.equals(name, login)) {
+                for (final SessionInformation session : registry.getAllSessions(principal, false)) {
+                    session.expireNow();
+                    expired++;
+                }
+            }
+        }
+        return expired;
     }
 
     @Override

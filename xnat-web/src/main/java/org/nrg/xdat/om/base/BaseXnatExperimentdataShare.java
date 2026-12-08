@@ -40,6 +40,18 @@ public abstract class BaseXnatExperimentdataShare extends AutoXnatExperimentdata
 		super(user);
 	}
 
+	/**
+	 * Checks the label before the share is saved. The requests that share an item save this object on its own, so
+	 * the check on the item it belongs to does not see it. The stored label it is compared with is the one the
+	 * experiment this share belongs to has in the share's project. A share not yet tied to an experiment is treated
+	 * as new.
+	 */
+	@Override
+	public void preSave() throws Exception {
+		super.preSave();
+		BaseXnatExperimentdata.checkShareLabelIfChanged(getStringProperty("sharing_share_xnat_experimentda_id"), getProject(), getLabel());
+	}
+
 	/*
 	 * @deprecated Use BaseXnatExperimentdataShare(UserI user)
 	 **/

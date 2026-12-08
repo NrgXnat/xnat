@@ -33,14 +33,18 @@ import org.nrg.xft.utils.DateUtils;
 import org.nrg.xft.utils.XftStringUtils;
 
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 @Slf4j
 public class SearchCriteria implements SQLClause {
     private static final Supplier<InvalidSearchException> NO_VALUE_SET_EXCEPTION_SUPPLIER = () -> new InvalidSearchException("You must specify a value before getting the SQL for this search, but value is currently null");
+    private static final Pattern                          RANGE_SEPARATOR                 = Pattern.compile("\\s+AND\\s+", Pattern.CASE_INSENSITIVE);
 
     private String              elementName        = "";
     private String              xmlPath            = "";
@@ -71,7 +75,7 @@ public class SearchCriteria implements SQLClause {
             //Necessary to support PreparedStatement execution
             return String.join(""," (", "LOWER(",getField_name(),") ", getComparison_type(), " LOWER(", (overrideFormatting ? (String) getValue() : valueToDB()), ") ", ")");
         }else{
-            return String.join(""," (" ,getField_name(), getComparison_type(), (overrideFormatting ? (String) getValue() : valueToDB()), ")");
+            return String.join(""," (" ,getField_name(), getComparison_type(), (overrideFormatting ? (String) getValue() : formattedValue(getComparison_type())), ")");
         }
     }
 
@@ -102,7 +106,17 @@ public class SearchCriteria implements SQLClause {
             }
             return " (" + String.join(" ", translatedXMLPath, comparisonType, value) + ")";
         }
-        final String value = StringUtils.trim(valueToDB());
+        final String value;
+        try {
+            value = StringUtils.trim(formattedValue(comparisonType));
+        } catch (InvalidSearchException e) {
+            // On a numeric field "*" asks for any value. It isn't a number, so it is recognised here and not
+            // formatted.
+            if (!comparisonContainsLike && getValue() != null && StringUtils.equals(getValue().toString().trim(), "*")) {
+                return " (" + translatedXMLPath + " IS NOT NULL)";
+            }
+            throw e;
+        }
         if (comparisonContainsLike) {
             final String comparisonValue = StringUtils.lowerCase("'%" + StringUtils.stripEnd(StringUtils.stripStart(StringUtils.replace(valueToDB(), "*", "%"), "'%"), "'%") + "%'");
             return " (LOWER(" + translatedXMLPath + ") " + comparisonType + " LOWER(" + comparisonValue + "))";
@@ -192,10 +206,15 @@ public class SearchCriteria implements SQLClause {
     /**
      * =,&#60;,&#60;=,&#62;,&#62;=
      *
+     * <p>The comparison goes into the SQL as it is written, so it has to be one of the operators
+     * {@link SearchSqlValidator} knows.</p>
+     *
      * @param string The comparison type to set.
+     *
+     * @throws InvalidSearchException When the comparison is not a known operator.
      */
     public void setComparison_type(String string) {
-        comparison_type = string;
+        comparison_type = SearchSqlValidator.requireKnownOperator(string);
     }
 
     /**
@@ -243,18 +262,140 @@ public class SearchCriteria implements SQLClause {
      * Parse the value using the cleanedType to output the correct format for SQL/
      *
      * @return The SQL-formatted value.
+     *
+     * @throws InvalidSearchException When the value can't be used with the field's type, such as text for a numeric
+     *                                field.
      */
     public String valueToDB() {
-        if (getValue() == null) {
+        return valueToDB(getValue());
+    }
+
+    /**
+     * Formats the value for the comparison it goes with. A BETWEEN value is two values joined by AND, and an IN value
+     * is a list of values separated by commas, with or without parentheses around it. Each of those values is
+     * formatted for the field's type on its own, as a single value is, so a numeric field still takes only numbers.
+     *
+     * @param comparisonType The comparison the value goes with.
+     *
+     * @return The SQL-formatted value.
+     *
+     * @throws InvalidSearchException When a value can't be used with the field's type, or a BETWEEN or IN value is not
+     *                                in that form.
+     */
+    String formattedValue(final String comparisonType) {
+        switch (SearchSqlValidator.normalizeOperator(comparisonType)) {
+            case "BETWEEN":
+            case "NOT BETWEEN":
+                return rangeToDB();
+            case "IN":
+            case "NOT IN":
+                return listToDB();
+            default:
+                return valueToDB();
+        }
+    }
+
+    private String rangeToDB() {
+        final String[] ends = RANGE_SEPARATOR.split(asWritten(), -1);
+        if (ends.length != 2 || StringUtils.isAnyBlank(ends)) {
+            throw new InvalidSearchException("Invalid search value for " + getXMLPath() + ": BETWEEN takes two values joined by AND.");
+        }
+        return valueToDB(unquoted(ends[0])) + " AND " + valueToDB(unquoted(ends[1]));
+    }
+
+    private String listToDB() {
+        final String       list   = asWritten();
+        final List<String> values = listItems(list.startsWith("(") && list.endsWith(")") ? list.substring(1, list.length() - 1) : list);
+        if (values.stream().anyMatch(StringUtils::isBlank)) {
+            throw new InvalidSearchException("Invalid search value for " + getXMLPath() + ": IN takes values separated by commas.");
+        }
+        return values.stream().map(this::valueToDB).collect(Collectors.joining(", ", "(", ")"));
+    }
+
+    /**
+     * The value as the caller wrote it. {@link #setValue(Object)} doubles every quote mark in a value that has one;
+     * undoing that lets a BETWEEN or IN value be split at its own quote marks. Each part is then formatted, and quoted
+     * again, by {@link #valueToDB(Object)}.
+     */
+    private String asWritten() {
+        return StringUtils.replace(StringUtils.trimToEmpty(Objects.toString(getValue(), "")), "''", "'");
+    }
+
+    /**
+     * Splits an IN list at its commas. A value may be put between single or double quote marks, and then holds commas
+     * of its own; a doubled quote mark inside it stands for one, and it ends at a matching quote mark that is followed
+     * by a comma or by the end of the list. A value without quote marks around it is taken as it is, apostrophes and
+     * all.
+     *
+     * @param list The values, without the parentheses around them.
+     *
+     * @return The values, each without the quote marks around it.
+     *
+     * @throws InvalidSearchException When a quoted value has no closing quote mark.
+     */
+    private List<String> listItems(final String list) {
+        final List<String> items  = new ArrayList<>();
+        final int          length = list.length();
+        int                index  = 0;
+        while (true) {
+            while (index < length && Character.isWhitespace(list.charAt(index))) {
+                index++;
+            }
+            if (index < length && (list.charAt(index) == '\'' || list.charAt(index) == '"')) {
+                final char quote = list.charAt(index);
+                int        close = -1;
+                int        next  = length;
+                for (int scan = index + 1; scan < length && close < 0; scan++) {
+                    if (list.charAt(scan) == quote && scan + 1 < length && list.charAt(scan + 1) == quote) {
+                        // A doubled quote mark is one quote mark inside the value.
+                        scan++;
+                    } else if (list.charAt(scan) == quote) {
+                        int after = scan + 1;
+                        while (after < length && Character.isWhitespace(list.charAt(after))) {
+                            after++;
+                        }
+                        if (after == length || list.charAt(after) == ',') {
+                            close = scan;
+                            next = after;
+                        }
+                    }
+                }
+                if (close < 0) {
+                    throw new InvalidSearchException("Invalid search value for " + getXMLPath() + ": a quoted value in the IN list has no closing quote mark.");
+                }
+                items.add(StringUtils.replace(list.substring(index + 1, close), String.valueOf(quote) + quote, String.valueOf(quote)));
+                if (next == length) {
+                    return items;
+                }
+                index = next + 1;
+            } else {
+                final int comma = list.indexOf(',', index);
+                items.add(list.substring(index, comma < 0 ? length : comma).trim());
+                if (comma < 0) {
+                    return items;
+                }
+                index = comma + 1;
+            }
+        }
+    }
+
+    /**
+     * One end of a BETWEEN without the quote marks around it. The field's type decides whether it is quoted.
+     */
+    private static String unquoted(final String value) {
+        return StringUtils.strip(value.trim(), "'\"");
+    }
+
+    private String valueToDB(final Object value) {
+        if (value == null) {
             return null;
         }
         try {
             return field != null && StringUtils.equalsIgnoreCase(field.getWrapped().getRule().getBaseType(), "xs:anyURI")
-                   ? DBAction.ValueParser(getValue(), "anyURI", true)
-                   : DBAction.ValueParser(getValue(), getCleanedType(), true);
+                   ? DBAction.ValueParser(value, "anyURI", true)
+                   : DBAction.ValueParser(value, getCleanedType(), true);
         } catch (InvalidValueException e) {
-            log.error("An invalid value was specified", e);
-            return null;
+            throw new InvalidSearchException("Invalid search value for " + getXMLPath() + ": " + e.getMessage());
         }
     }
 

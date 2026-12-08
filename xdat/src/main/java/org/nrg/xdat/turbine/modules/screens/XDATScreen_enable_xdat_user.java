@@ -14,6 +14,7 @@ import org.apache.log4j.Logger;
 import org.apache.turbine.util.RunData;
 import org.apache.velocity.context.Context;
 import org.nrg.xdat.XDAT;
+import org.nrg.xdat.security.helpers.CrossSiteRequests;
 import org.nrg.xdat.security.helpers.Users;
 import org.nrg.xdat.services.AliasTokenService;
 import org.nrg.xdat.services.UserRegistrationDataService;
@@ -33,6 +34,13 @@ public class XDATScreen_enable_xdat_user extends AdminScreen {
 	public void doBuildTemplate(RunData data, Context context)
 	{
 		try {
+			// Following the link switches the account on or off, so it works only from XNAT's own pages.
+			if (CrossSiteRequests.isFromAnotherSite(data.getRequest())) {
+				logger.warn("Refused to switch an account on or off for a request a browser sent from another site's page");
+				data.setMessage("This can only be done from XNAT's own pages.");
+				doRedirect(data, "Error.vm");
+				return;
+			}
 			String login=(String)TurbineUtils.GetPassedParameter("search_value", data);
 			if (login != null)
 			{	

@@ -45,6 +45,7 @@ import org.nrg.xft.XFTTable;
 import org.nrg.xft.event.EventUtils;
 import org.nrg.xft.search.TableSearch;
 import org.nrg.xft.security.UserI;
+import org.nrg.xft.utils.XftStringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.core.session.SessionInformation;
@@ -93,11 +94,48 @@ public abstract class SecureScreen extends VelocitySecureScreen {
 
     protected void preserveVariables(RunData data, Context context) {
         if (data.getParameters().containsKey("project")) {
-            if (logger.isDebugEnabled()) {
-                logger.debug(getClass().getName() + ": maintaining project '" + TurbineUtils.GetPassedParameter("project", data) + "'");
+            final String project = (String) TurbineUtils.GetPassedParameter("project", data);
+            if (StringUtils.isNotBlank(project) && !isProjectParameter(project)) {
+                // Not the ID of any project, so the page goes on without one.
+                logger.warn(getClass().getName() + ": ignoring a project parameter that holds characters no project ID has");
+                return;
             }
-            context.put("project", TurbineUtils.escapeParam(((String) TurbineUtils.GetPassedParameter("project", data))));
+            if (logger.isDebugEnabled()) {
+                logger.debug(getClass().getName() + ": maintaining project '" + project + "'");
+            }
+            final String forPage = projectForPage(project);
+            if (forPage != null) {
+                context.put("project", forPage);
+            }
         }
+    }
+
+    /**
+     * Works out what a screen hands to its page for the <b>project</b> request parameter.
+     *
+     * @param project The value, as the parameter helper returns it.
+     *
+     * @return The value for a project ID; an empty value for an empty parameter, as a form with no project chosen
+     *         sends, which a page gets as before; null, for no value at all, for anything else.
+     */
+    static String projectForPage(final String project) {
+        if (project != null && StringUtils.isBlank(project)) {
+            return "";
+        }
+        return isProjectParameter(project) ? TurbineUtils.escapeParam(project) : null;
+    }
+
+    /**
+     * Tells whether the value of a <b>project</b> request parameter may be handed to a page. Pages write it into
+     * their text, into attributes and into script, so it may only hold characters that mean nothing special in any
+     * of them.
+     *
+     * @param project The value, as the parameter helper returns it.
+     *
+     * @return <b>true</b> if the value is not blank and holds no quote, angle bracket, backslash or control character.
+     */
+    static boolean isProjectParameter(final String project) {
+        return StringUtils.isNotBlank(project) && XftStringUtils.isPlainLabel(org.apache.commons.text.StringEscapeUtils.unescapeXml(project));
     }
 
     public static void loadAdditionalVariables(RunData data, Context context) {

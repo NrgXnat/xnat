@@ -40,6 +40,17 @@ public abstract class BaseXnatProjectparticipant extends AutoXnatProjectparticip
 		super(user);
 	}
 
+	/**
+	 * Checks the label before the share is saved. The requests that share an item save this object on its own, so
+	 * the check on the item it belongs to does not see it. The stored label it is compared with is the one the
+	 * subject this share belongs to has in the share's project. A share not yet tied to a subject is treated as new.
+	 */
+	@Override
+	public void preSave() throws Exception {
+		super.preSave();
+		BaseXnatSubjectdata.checkShareLabelIfChanged(getSubjectId(), getProject(), getLabel());
+	}
+
 	/*
 	 * @deprecated Use BaseXnatProjectparticipant(UserI user)
 	 **/

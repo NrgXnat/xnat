@@ -11,12 +11,12 @@ package org.nrg.xdat.om.base;
 import org.apache.commons.lang3.StringUtils;
 import org.nrg.xdat.XDAT;
 import org.nrg.xdat.model.XnatAbstractresourceI;
+import org.nrg.xdat.model.XnatExperimentdataShareI;
 import org.nrg.xdat.om.XnatImagesessiondata;
 import org.nrg.xdat.om.XnatProjectdata;
 import org.nrg.xdat.om.base.auto.AutoXnatImageassessordata;
 import org.nrg.xdat.shared.OmUtils;
 import org.nrg.xft.ItemI;
-import org.nrg.xft.db.PoolDBUtils;
 import org.nrg.xft.event.EventMetaI;
 import org.nrg.xft.security.UserI;
 import org.nrg.xft.utils.XftStringUtils;
@@ -87,24 +87,23 @@ public abstract class BaseXnatImageassessordata extends AutoXnatImageassessordat
     
     @SuppressWarnings( {"unused", "deprecation"})
 	public boolean validateSessionId(){
-        final String sessionId = StringUtils.remove(getImagesessionId(), "'");
+        final String sessionId = getImagesessionId();
         if (StringUtils.isNotBlank(sessionId)){
-            final String login = getUser() != null ? getUser().getUsername() : null;
             try {
-				final String idCOUNT = (String)PoolDBUtils.ReturnStatisticQuery("SELECT ID FROM xnat_imageSessiondata WHERE ID='" + sessionId + "'", "id", getDBName(), login);
+				final String idCOUNT = lookUp("SELECT id FROM xnat_imageSessiondata WHERE id = :name", sessionId, null);
                 if (StringUtils.isNotBlank(idCOUNT)){
                     return true;
                 }
-                
+
                 final String project = getProject();
                 if (StringUtils.isNotBlank(project)){
-					final String newSessionId = (String) PoolDBUtils.ReturnStatisticQuery("SELECT id FROM xnat_experimentData WHERE label='" + sessionId + "' AND project='" + project + "'", "id", getDBName(), login);
+					final String newSessionId = lookUp("SELECT id FROM xnat_experimentData WHERE label = :name AND project = :project", sessionId, project);
 					if (StringUtils.isNotBlank(newSessionId)) {
 						setImagesessionId(newSessionId);
 						return true;
 					}
 
-					final String sharedSessionId = (String) PoolDBUtils.ReturnStatisticQuery("SELECT sharing_share_xnat_experimentda_id FROM xnat_experimentData_share WHERE label='" + sessionId + "' AND project='" + project + "'", "sharing_share_xnat_experimentda_id", getDBName(), login);
+					final String sharedSessionId = lookUp("SELECT sharing_share_xnat_experimentda_id FROM xnat_experimentData_share WHERE label = :name AND project = :project", sessionId, project);
 					if (StringUtils.isNotBlank(sharedSessionId)) {
                         setImagesessionId(sharedSessionId);
                         return true;
@@ -116,6 +115,25 @@ public abstract class BaseXnatImageassessordata extends AutoXnatImageassessordat
         }
         return false;
     }
+
+	/**
+	 * Runs one of the lookups in this class and returns the first value it finds. The name and the project are bound: they
+	 * are read from the document being imported.
+	 *
+	 * @param sql	 The query, with the parameters <b>:name</b> and, if it has one, <b>:project</b>.
+	 * @param name	The ID or label to look for.
+	 * @param project The project, or null for a query that has no project.
+	 *
+	 * @return The first value found, or null if there is none.
+	 */
+	private static String lookUp(final String sql, final String name, final String project) {
+		final org.springframework.jdbc.core.namedparam.MapSqlParameterSource parameters = new org.springframework.jdbc.core.namedparam.MapSqlParameterSource("name", name);
+		if (project != null) {
+			parameters.addValue("project", project);
+		}
+		final List<String> found = XDAT.getNamedParameterJdbcTemplate().queryForList(sql, parameters, String.class);
+		return found.isEmpty() ? null : found.get(0);
+	}
 
 	public void deleteFiles(final UserI user, final EventMetaI event) throws Exception {
 		final List<XnatAbstractresourceI> resources = Stream.concat(getResources_resource().stream(), getOut_file().stream()).collect(Collectors.toList());
@@ -149,6 +167,12 @@ public abstract class BaseXnatImageassessordata extends AutoXnatImageassessordat
 		
 		if(!StringUtils.isBlank(getLabel()) && !XftStringUtils.isValidId(getLabel())){
 			throw new IllegalArgumentException("Labels cannot use special characters.");
+		}
+		
+		// This doesn't call the experiment's preSave, which refuses a blank label, so the labels of the shares are
+		// checked here as they are there.
+		for (final XnatExperimentdataShareI share : getSharing_share()) {
+			checkShareLabelIfChanged(getId(), share.getProject(), share.getLabel());
 		}
 		
 		if(getImageSessionData()==null){

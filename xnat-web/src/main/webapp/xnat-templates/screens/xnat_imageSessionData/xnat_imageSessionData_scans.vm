@@ -116,7 +116,7 @@
                                     </a>
                                 #end
                                 #if ($item.canEdit($user))
-                                    <i class="fa fa-upload uploadLink" title="Upload Resource" data-type="xnat:imageScanData" data-props="$!scan.getType()" data-uri="$content.getURI("/data/experiments/$om.getId()/scans/$scan.getId()")"></i>
+                                    <i class="fa fa-upload uploadLink" title="Upload Resource" data-type="xnat:imageScanData" data-props="#escapeCleanHTML($!scan.getType())" data-uri="$content.getURI("/data/experiments/$om.getId()/scans/$scan.getId()")"></i>
                                 #end
                                 #if($item.getStatus()!="obsolete" && $item.getStatus()!="locked")
                                     #if(!$turbineUtils.toBoolean($siteConfig.getProperty("security.prevent-data-deletion","false")) || $siteConfig.getProperty("security.prevent-data-deletion-override","[]").contains($om.getItem().getStatus()))
@@ -158,7 +158,7 @@
                                 #end
                             </td>
                         #end
-                        <td class="scan-${scanID}-quality left quality-$!scan.getProperty("quality")" style="font-weight:bold; width: 125px" >
+                        <td class="scan-${scanID}-quality left quality-#escapeCleanHTML($!scan.getProperty("quality"))" style="font-weight:bold; width: 125px" >
                             #if($!scan.getProperty("quality"))
                                 #escapeCleanHTML($!scan.getProperty("quality"))
                             #end
@@ -182,7 +182,7 @@
                             #end
                         </td>
                         <td id="scan-${scanID}-note">
-                            <div class="scan-note-content pull-left text-left" style="width:85%;" title="$!scan.getProperty("note")">
+                            <div class="scan-note-content pull-left text-left" style="width:85%;" title="#escapeCleanHTML($!scan.getProperty("note"))">
                                 <span class="truncate">
                                 #if($!scan.getProperty("note"))
                                     #escapeCleanHTML($!scan.getProperty("note"))

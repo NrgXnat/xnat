@@ -25,15 +25,22 @@ import org.json.JSONObject;
 import org.nrg.action.ActionException;
 import org.nrg.action.ClientException;
 import org.nrg.action.ServerException;
+import org.nrg.framework.configuration.ConfigPaths;
+import org.nrg.framework.services.ContextService;
 import org.nrg.xft.utils.zip.UnsafeArchiveException;
 import org.nrg.dcm.Dcm2Jpg;
 import org.nrg.xdat.XDAT;
 import org.nrg.xdat.bean.CatCatalogBean;
 import org.nrg.xdat.bean.CatEntryBean;
+import org.nrg.xdat.model.ArcPathinfoI;
+import org.nrg.xdat.model.ArcProjectI;
 import org.nrg.xdat.model.CatEntryI;
 import org.nrg.xdat.om.*;
+import org.nrg.xdat.preferences.SiteConfigPreferences;
 import org.nrg.xdat.security.helpers.Permissions;
+import org.nrg.xdat.security.helpers.Roles;
 import org.nrg.xdat.security.helpers.Users;
+import org.nrg.xdat.servlet.XDATServlet;
 import org.nrg.xdat.turbine.utils.AccessLogger;
 import org.nrg.xdat.turbine.utils.FileAccessLogger;
 import org.nrg.xdat.turbine.utils.TurbineUtils;
@@ -58,6 +65,7 @@ import org.nrg.xnat.restlet.resources.SecureResource;
 import org.nrg.xnat.restlet.util.FileWriterWrapperI;
 import org.nrg.xnat.services.cache.UserProjectCache;
 import org.nrg.xnat.services.messaging.file.MoveStoredFileRequest;
+import org.nrg.xnat.turbine.utils.ArcSpecManager;
 import org.nrg.xnat.turbine.utils.ArchivableItem;
 import org.nrg.xnat.utils.CatalogUtils;
 import org.nrg.xnat.utils.CatalogUtils.CatEntryFilterI;
@@ -76,10 +84,13 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
@@ -277,6 +288,21 @@ public class FileList extends XNATCatalogTemplate {
                         }
                     }
 
+                    // "Upload by reference" names a path on the server and copies what is there into the resource.
+                    // Everybody but a site administrator is kept out of XNAT's own folders and of XNAT's and the
+                    // server's settings. The build and inbox folders of the item's projects that the user can edit
+                    // are open, since pipelines and import scripts store their files from there, and so is the rest
+                    // of the server, so that a script that stores files from a folder of its own keeps working. A
+                    // path that doesn't exist gets the same answer as one that isn't allowed.
+                    if (StringUtils.isNotBlank(reference) && !Roles.isSiteAdmin(user)) {
+                        final XnatProjectdata[] projects = editableProjects(user, proj, primaryProjectOf(parent), primaryProjectOf(security));
+                        if (!org.nrg.xft.utils.FileUtils.isRealPathClearOf(new File(reference), projectFolders(XDAT.getSiteConfigPreferences().getInboxPath(), projects), xnatPlaces())) {
+                            log.warn("Refused the upload by reference of \"{}\" by the user {}: it reads from XNAT's own folders or settings outside of the folders of the project {}", reference, user.getUsername(), proj != null ? proj.getId() : null);
+                            getResponse().setStatus(Status.CLIENT_ERROR_FORBIDDEN, "Only a site administrator can upload by reference from XNAT's own folders or settings, apart from the project's build and inbox folders.");
+                            return;
+                        }
+                    }
+
                     final Object resourceIdentifier;
 
                     if (resource == null) {
@@ -439,7 +465,8 @@ public class FileList extends XNATCatalogTemplate {
 
             final CatalogUtils.CatalogData catalogData = CatalogUtils.CatalogData.getOrCreate(proj.getRootArchivePath(), (XnatResourcecatalog) resource, proj.getId()
             );
-            final Collection<CatEntryI> entries = CatalogUtils.findCatEntriesWithinPath(filePath, catalogData);
+            final Map<CatEntryI, File> historyMap = filesToRemove(CatalogUtils.findCatEntriesWithinPath(filePath, catalogData), catalogData.catPath);
+            final Collection<CatEntryI> entries = historyMap.keySet();
 
             if (entries.isEmpty()) {
                 getResponse().setStatus(acceptNotFound ? Status.SUCCESS_NO_CONTENT : Status.CLIENT_ERROR_NOT_FOUND,
@@ -451,11 +478,7 @@ public class FileList extends XNATCatalogTemplate {
                     security.getItem(), newEventInstance(EventUtils.CATEGORY.DATA, EventUtils.REMOVE_FILE));
             try {
                 long catSize = catalogData.catRes.getFileSize() == null ? 0 : (Long) catalogData.catRes.getFileSize();
-                Map<CatEntryI, File> historyMap = new HashMap<>();
                 for (CatEntryI entry : entries) {
-                    CatalogUtils.CatalogEntryPathInfo info = new CatalogUtils.CatalogEntryPathInfo(entry,
-                            catalogData.catPath);
-                    historyMap.put(entry, new File(info.entryPathDest));
                     catSize -= CatalogUtils.getCatalogEntrySize(entry);
                 }
 
@@ -487,6 +510,26 @@ public class FileList extends XNATCatalogTemplate {
         } catch (Exception e) {
             getResponse().setStatus(Status.SERVER_ERROR_INTERNAL, e.getMessage());
         }
+    }
+
+    /**
+     * Gets the file to remove for each catalog entry that a delete request matched. An entry whose path leads outside
+     * of the catalog's folder is left out, so it stays in the catalog and its file is left alone.
+     *
+     * @param entries       The entries the request matched.
+     * @param catalogFolder The catalog's folder.
+     *
+     * @return The file for each entry to remove, in the order the entries were given.
+     */
+    static Map<CatEntryI, File> filesToRemove(final Collection<CatEntryI> entries, final String catalogFolder) {
+        final Map<CatEntryI, File> files = new LinkedHashMap<>();
+        for (final CatEntryI entry : entries) {
+            final CatalogUtils.CatalogEntryPathInfo info = new CatalogUtils.CatalogEntryPathInfo(entry, catalogFolder);
+            if (info.isWithinCatalogFolder()) {
+                files.put(entry, new File(info.entryPathDest));
+            }
+        }
+        return files;
     }
 
     public Representation representTable(final XFTTable table, final MediaType mediaType, final Hashtable<String, Object> parameters, final Map<String, Map<String, String>> columnProperties, final Map<String, String> sessionMapping) {
@@ -994,6 +1037,250 @@ public class FileList extends XNATCatalogTemplate {
         return root + fileUri.substring(filesStart + 7);
     }
 
+    /**
+     * Gets the build folders of some projects: the places a pipeline writes its results before it stores them.
+     *
+     * @param projects The projects. Nulls and repeats are fine.
+     *
+     * @return The folders. A path that is blank, relative or the root of a file system is left out, because a
+     *         mistake in a project's settings must not turn into permission to read the whole server.
+     */
+    static List<File> buildFolders(final XnatProjectdata... projects) {
+        final List<File> folders = new ArrayList<>();
+        if (projects == null) {
+            return folders;
+        }
+        for (final XnatProjectdata project : projects) {
+            if (project == null) {
+                continue;
+            }
+            final String path;
+            try {
+                path = project.getBuildPath();
+            } catch (RuntimeException e) {
+                log.warn("Unable to get the build path of the project {}", project.getId(), e);
+                continue;
+            }
+            final File folder = usablePath(path);
+            if (folder != null && !folders.contains(folder)) {
+                folders.add(folder);
+            }
+        }
+        return folders;
+    }
+
+    /**
+     * Gets the folders of some projects that an upload by reference may read from although they are inside XNAT's
+     * own folders: the build folders, where a pipeline writes its results before it stores them, and the inbox
+     * folders, where files wait to be imported.
+     *
+     * @param inboxPath The site's inbox folder. A project's inbox folder is the folder in it named for the project,
+     *                  as for an inbox import.
+     * @param projects  The projects. Nulls and repeats are fine.
+     *
+     * @return The folders. A path that could mean the whole server is left out.
+     */
+    static List<File> projectFolders(final String inboxPath, final XnatProjectdata... projects) {
+        final List<File> folders = buildFolders(projects);
+        final File       inbox   = usablePath(inboxPath);
+        if (inbox == null || projects == null) {
+            return folders;
+        }
+        for (final XnatProjectdata project : projects) {
+            final String id = project != null ? project.getId() : null;
+            if (StringUtils.isBlank(id) || StringUtils.containsAny(id, '/', '\\') || id.equals(".") || id.equals("..")) {
+                continue;
+            }
+            final File folder = new File(inbox, id);
+            if (!folders.contains(folder)) {
+                folders.add(folder);
+            }
+        }
+        return folders;
+    }
+
+    /**
+     * Gets the places that an upload by reference may not read from for anybody but a site administrator:
+     * <ul>
+     *     <li>the folders where XNAT keeps the files of every project and user: archive, prearchive, cache, build,
+     *     FTP, pipeline and inbox, for the site and for each project that has its own;</li>
+     *     <li>XNAT's home and every folder it reads its settings from;</li>
+     *     <li>the web application and Tomcat;</li>
+     *     <li>the hidden files and folders in the home folder of the account XNAT runs as, where its own
+     *     settings are kept;</li>
+     *     <li>the server's settings, logs, secrets and system files.</li>
+     * </ul>
+     * Looking for them reads XNAT's settings and lists the folders that hold a folder for each project, so the
+     * answer is kept for a minute.
+     *
+     * @return The places.
+     */
+    static List<File> xnatPlaces() {
+        final long now = System.currentTimeMillis();
+        List<File> places = _xnatPlaces;
+        if (places == null || now - _xnatPlacesFound > XNAT_PLACES_LIFETIME) {
+            places = findXnatPlaces();
+            _xnatPlaces = places;
+            _xnatPlacesFound = now;
+        }
+        return places;
+    }
+
+    static List<File> findXnatPlaces() {
+        final List<String> dataFolders    = new ArrayList<>();
+        final List<String> projectFolders = new ArrayList<>();
+        final List<String> otherPlaces    = new ArrayList<>(hiddenEntriesOf(System.getProperty("user.home")));
+        try {
+            final ArcArchivespecification specification = ArcSpecManager.GetInstance();
+            if (specification != null) {
+                Collections.addAll(dataFolders, specification.getGlobalArchivePath(), specification.getGlobalPrearchivePath(), specification.getGlobalCachePath(), specification.getGlobalBuildPath());
+                for (final ArcProjectI project : specification.<ArcProjectI>getProjects_project()) {
+                    final ArcPathinfoI paths = project.getPaths();
+                    if (paths != null) {
+                        Collections.addAll(projectFolders, paths.getArchivepath(), paths.getPrearchivepath(), paths.getCachepath(), paths.getBuildpath(), paths.getFtppath(), paths.getPipelinepath());
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("Unable to read the archive specification for the folders an upload by reference may not read from", e);
+        }
+        try {
+            final SiteConfigPreferences preferences = XDAT.getSiteConfigPreferences();
+            if (preferences != null) {
+                Collections.addAll(dataFolders, preferences.getArchivePath(), preferences.getPrearchivePath(), preferences.getCachePath(), preferences.getBuildPath(), preferences.getFtpPath(), preferences.getPipelinePath(), preferences.getInboxPath());
+            }
+        } catch (RuntimeException e) {
+            log.warn("Unable to read the site's folders for the folders an upload by reference may not read from", e);
+        }
+        try {
+            final ContextService context = XDAT.getContextService();
+            if (context != null) {
+                final Path home = context.getBeanSafely("xnatHome", Path.class);
+                if (home != null) {
+                    otherPlaces.add(home.toString());
+                }
+                final ConfigPaths configFolders = context.getBeanSafely(ConfigPaths.class);
+                if (configFolders != null) {
+                    for (final Path folder : configFolders) {
+                        otherPlaces.add(folder.toString());
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("Unable to find XNAT's settings folders for the folders an upload by reference may not read from", e);
+        }
+        Collections.addAll(otherPlaces, XDATServlet.WEBAPP_ROOT, System.getProperty("xnat.home"), System.getProperty("xnat.config.home"), System.getProperty("xnat.config"), System.getenv("XNAT_HOME"), System.getProperty("catalina.base"), System.getProperty("catalina.home"));
+        final List<File> places = places(dataFolders, projectFolders, otherPlaces);
+        for (final String path : SYSTEM_PLACES) {
+            places.add(new File(path));
+        }
+        return places;
+    }
+
+    /**
+     * Turns paths from XNAT's settings into places an upload by reference may not read from.
+     *
+     * @param dataFolders    Folders that hold a folder for each project or user.
+     * @param projectFolders Folders set for single projects. One that is inside one of the data folders is
+     *                       already covered by it.
+     * @param otherPlaces    Other folders and files.
+     *
+     * @return The places. Each link directly inside one of the folders is a place as well, since it leads to where
+     *         that project's files, or Tomcat's logs, really are. A path that is blank, relative or the root of a
+     *         file system is left out, because a mistake in the settings must not turn into a rule about the whole
+     *         server.
+     */
+    static List<File> places(final Collection<String> dataFolders, final Collection<String> projectFolders, final Collection<String> otherPlaces) {
+        final Set<File>  places = new LinkedHashSet<>();
+        final List<Path> data   = new ArrayList<>();
+        for (final String path : dataFolders) {
+            final File folder = usablePath(path);
+            if (folder != null && places.add(folder)) {
+                data.add(folder.toPath().normalize());
+                places.addAll(linksIn(folder));
+            }
+        }
+        for (final String path : projectFolders) {
+            final File folder = usablePath(path);
+            if (folder != null && data.stream().noneMatch(folder.toPath().normalize()::startsWith)) {
+                places.add(folder);
+            }
+        }
+        for (final String path : otherPlaces) {
+            final File place = usablePath(path);
+            if (place != null && places.add(place)) {
+                places.addAll(linksIn(place));
+            }
+        }
+        return new ArrayList<>(places);
+    }
+
+    /**
+     * Gets the paths of the hidden files and folders directly inside a folder.
+     *
+     * @param folder The folder.
+     *
+     * @return The paths, or none if the folder is unusable or can't be listed.
+     */
+    static List<String> hiddenEntriesOf(final String folder) {
+        final File   usable  = usablePath(folder);
+        final File[] entries = usable != null ? usable.listFiles(child -> child.getName().startsWith(".")) : null;
+        final List<String> paths = new ArrayList<>();
+        if (entries != null) {
+            for (final File entry : entries) {
+                paths.add(entry.getPath());
+            }
+        }
+        return paths;
+    }
+
+    private static List<File> linksIn(final File folder) {
+        final File[] links = folder.listFiles(child -> Files.isSymbolicLink(child.toPath()));
+        return links != null ? Arrays.asList(links) : Collections.<File>emptyList();
+    }
+
+    /**
+     * Turns a path from the settings into a file, unless it is blank, relative or the root of a file system.
+     */
+    @Nullable
+    private static File usablePath(final String path) {
+        if (StringUtils.isBlank(path)) {
+            return null;
+        }
+        final File file = new File(path);
+        return file.isAbsolute() && file.getParentFile() != null ? file : null;
+    }
+
+    /**
+     * Gets the projects, of those given, that the user can edit. Only their build and inbox folders are open to an
+     * upload by reference. The project in the URL only has to be one the user can read, so it counts only when the
+     * user can edit it as well.
+     *
+     * @param user     The user.
+     * @param projects The projects. Nulls are left out.
+     *
+     * @return The projects the user can edit.
+     */
+    static XnatProjectdata[] editableProjects(final UserI user, final XnatProjectdata... projects) {
+        return Stream.of(projects)
+                     .filter(project -> project != null && Permissions.canEditProject(user, project.getId()))
+                     .toArray(XnatProjectdata[]::new);
+    }
+
+    private static XnatProjectdata primaryProjectOf(final Object item) {
+        try {
+            if (item instanceof XnatExperimentdata) {
+                return ((XnatExperimentdata) item).getPrimaryProject(false);
+            }
+            if (item instanceof XnatSubjectdata) {
+                return ((XnatSubjectdata) item).getPrimaryProject(false);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Unable to get the primary project of an item", e);
+        }
+        return null;
+    }
+
     private List<FileWriterWrapperI> getReferenceWrapper(String value) throws FileUploadException {
         File file = new File(value);
         if (!file.exists()) {
@@ -1185,6 +1472,15 @@ public class FileList extends XNATCatalogTemplate {
     private static final List<Variant> VARIANTS             = Arrays.asList(new Variant(MediaType.APPLICATION_JSON), new Variant(MediaType.TEXT_HTML), new Variant(MediaType.TEXT_XML), new Variant(MediaType.IMAGE_JPEG));
     private static final Pattern       PATTERN_ASSESSOR_URI = Pattern.compile("/assessors/([^/]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern       PATTERN_ARCHIVE_URI  = Pattern.compile("/archive/([^/]+)");
+
+    // The server's settings, logs, secrets and system files, which no upload needs to read. /proc and /sys describe
+    // the running system, containers get their secrets under /run/secrets, the Kubernetes secrets store driver and
+    // the Vault agent put theirs under /mnt/secrets-store and /vault/secrets, and some devices under /dev never end.
+    private static final List<String> SYSTEM_PLACES        = Arrays.asList("/etc", "/proc", "/sys", "/dev", "/var/log", "/run/secrets", "/var/run/secrets", "/mnt/secrets-store", "/vault/secrets");
+    private static final long         XNAT_PLACES_LIFETIME = 60000L;
+
+    private static volatile List<File> _xnatPlaces;
+    private static volatile long       _xnatPlacesFound;
 
     private final boolean              listContents = isQueryVariableTrueHelper(getQueryVariable("listContents"));
 

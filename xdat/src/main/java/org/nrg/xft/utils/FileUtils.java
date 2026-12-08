@@ -30,11 +30,18 @@ import java.net.URISyntaxException;
 import java.nio.MappedByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -479,6 +486,274 @@ public  class FileUtils {
         final String destinationCanonical = destinationDir.getCanonicalPath();
         final String targetCanonical      = new File(destinationDir, relativePath).getCanonicalPath();
         return targetCanonical.equals(destinationCanonical) || targetCanonical.startsWith(destinationCanonical + File.separator);
+    }
+
+    /**
+     * Tells whether a file or folder that exists can be read without reaching into any of some places.
+     *
+     * <p>{@link #resolveWithin(File, String)} is for a name that is joined to a folder. This is for a full path
+     * that somebody else supplied, naming something on the server to read, where some places hold what that person
+     * must not get at and the rest of the server doesn't matter. Paths are resolved to their real paths, which
+     * follows every symbolic link and removes every <code>..</code>, and are then compared part by part, so
+     * <code>/data/build2</code> is not inside <code>/data/build</code>. A folder counts as inside itself.</p>
+     *
+     * <ul>
+     *     <li>A path that leads into an allowed folder may be read, together with anything a link inside it leads
+     *     to. An allowed folder may be inside a refused one, as one project's folder is inside the folder that
+     *     holds every project's.</li>
+     *     <li>Otherwise the path may not be in a refused place, either where it really leads or as it is written,
+     *     and a folder may not hold one: naming the folder that holds the archive would read the archive. Going by
+     *     the written path as well keeps out a path through a refused folder that holds a link to somewhere
+     *     else.</li>
+     *     <li>Below a folder, every file and folder is judged the same way by where it really leads, so a link
+     *     can't lead into a refused place either. Links are followed as a recursive listing follows them.</li>
+     * </ul>
+     *
+     * @param file    The file or folder to test.
+     * @param allowed Folders that may be read even when they are inside a refused place.
+     * @param refused Folders, and single files, that may not be read. Those that don't exist are left out.
+     *
+     * @return <b>true</b> if the file or folder exists and nothing it leads to is in a refused place, apart from what
+     *         is in an allowed folder. A path that doesn't exist, or can't be resolved, may never be read.
+     */
+    public static boolean isRealPathClearOf(final File file, final Collection<File> allowed, final Collection<File> refused) {
+        final Path real = realPathOf(file);
+        if (real == null) {
+            return false;
+        }
+        final List<Path> allowedFolders = realFoldersOf(allowed);
+        if (isWithinAny(real, allowedFolders)) {
+            return true;
+        }
+        final List<Path> refusedPlaces = outermost(refusedPlacesOf(refused));
+        final Path       written       = file.getAbsoluteFile().toPath().normalize();
+        if (reachesInto(real, allowedFolders, refusedPlaces) || reachesInto(written, allowedFolders, refusedPlaces)) {
+            return false;
+        }
+        if (!Files.isDirectory(real)) {
+            return true;
+        }
+        final AtomicBoolean reachesRefusedPlace = new AtomicBoolean();
+        try {
+            Files.walkFileTree(real, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Integer.MAX_VALUE, new SimpleFileVisitor<Path>() {
+                @Override
+                public FileVisitResult preVisitDirectory(final Path folder, final BasicFileAttributes attributes) {
+                    final Path target = realPathOf(folder.toFile());
+                    if (target == null || isWithinAny(target, allowedFolders)) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return judge(target);
+                }
+
+                @Override
+                public FileVisitResult visitFile(final Path path, final BasicFileAttributes attributes) {
+                    final Path target = realPathOf(path.toFile());
+                    return target == null ? FileVisitResult.CONTINUE : judge(target);
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(final Path path, final IOException exception) {
+                    // A loop of links, or something that can't be read: nothing gets read from there.
+                    return FileVisitResult.CONTINUE;
+                }
+
+                private FileVisitResult judge(final Path target) {
+                    if (reachesInto(target, allowedFolders, refusedPlaces)) {
+                        reachesRefusedPlace.set(true);
+                        return FileVisitResult.TERMINATE;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+        return !reachesRefusedPlace.get();
+    }
+
+    /**
+     * Tells whether a real path is in a refused place, or is a folder that holds one, unless it is in an allowed
+     * folder.
+     */
+    private static boolean reachesInto(final Path real, final List<Path> allowedFolders, final List<Path> refusedPlaces) {
+        if (isWithinAny(real, allowedFolders)) {
+            return false;
+        }
+        if (isWithinAny(real, refusedPlaces)) {
+            return true;
+        }
+        if (Files.isDirectory(real)) {
+            for (final Path place : refusedPlaces) {
+                if (place.startsWith(real) && !isWithinAny(place, allowedFolders)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isWithinAny(final Path real, final List<Path> places) {
+        for (final Path place : places) {
+            if (real.startsWith(place)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Gets each refused place that exists both as it is written and where it really leads, which differ when a
+     * link is on the way. A place that leads to the root of a file system is left out: a mistake must not refuse the
+     * whole server.
+     */
+    private static List<Path> refusedPlacesOf(final Collection<File> refused) {
+        final List<Path> places = new ArrayList<>();
+        if (refused != null) {
+            for (final File place : refused) {
+                final Path real = realPathOf(place);
+                if (real != null && real.getNameCount() > 0) {
+                    places.add(real);
+                    places.add(place.getAbsoluteFile().toPath().normalize());
+                }
+            }
+        }
+        return places;
+    }
+
+    /**
+     * Leaves out each path that is inside another one in the list, which changes nothing about what is inside any
+     * of them and keeps the list short when it holds a folder for every project.
+     */
+    private static List<Path> outermost(final List<Path> paths) {
+        final List<Path> sorted = new ArrayList<>(paths);
+        sorted.sort(Comparator.comparingInt(Path::getNameCount));
+        final List<Path> outermost = new ArrayList<>();
+        for (final Path path : sorted) {
+            if (!isWithinAny(path, outermost)) {
+                outermost.add(path);
+            }
+        }
+        return outermost;
+    }
+
+    /**
+     * Resolves folders to their real paths, leaving out what isn't there, isn't a folder or can't be resolved.
+     */
+    private static List<Path> realFoldersOf(final Collection<File> folders) {
+        final List<Path> paths = new ArrayList<>();
+        if (folders != null) {
+            for (final File folder : folders) {
+                final Path real = realPathOf(folder);
+                if (real != null && Files.isDirectory(real)) {
+                    paths.add(real);
+                }
+            }
+        }
+        return paths;
+    }
+
+    @Nullable
+    private static Path realPathOf(final File file) {
+        if (file == null) {
+            return null;
+        }
+        try {
+            return file.toPath().toRealPath();
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Resolves a path that came from a request against a folder, and refuses it if the result is anywhere but inside
+     * that folder.
+     *
+     * <p>Use this wherever a name or path from a URL, a parameter or an uploaded file's name decides where a file is
+     * read, written, moved or deleted. A name such as <b>../../x</b> would otherwise climb out of the folder.</p>
+     *
+     * <p>The path is joined to the folder the way {@link File#File(File, String)} joins it and its <b>.</b> and
+     * <b>..</b> parts are taken out. The result has to be inside the folder as written. Then the longest part of it
+     * that exists is resolved to its real path, following every symbolic link, and that has to be inside the
+     * folder's real path too. So a link inside the folder that leads outside it is refused, wherever it is in the
+     * path, and so is a link that leads to nothing, since where it leads can't be checked.</p>
+     *
+     * @param root         The folder the path has to stay inside.
+     * @param relativePath The path from the request, relative to the folder.
+     *
+     * @return The file the path names, which is the folder itself or something inside it. It is the absolute path
+     *         without its <b>.</b> and <b>..</b> parts, which is the path that was checked.
+     *
+     * @throws UnsafePathException When the path is null, holds a NUL character, or resolves outside the folder.
+     */
+    public static File resolveWithin(final File root, final String relativePath) throws UnsafePathException {
+        if (relativePath == null || relativePath.indexOf('\0') >= 0) {
+            throw new UnsafePathException("The path is not valid.");
+        }
+        final Path folder;
+        final Path path;
+        try {
+            folder = root.getAbsoluteFile().toPath().normalize();
+            path = new File(root, relativePath).getAbsoluteFile().toPath().normalize();
+        } catch (InvalidPathException e) {
+            throw new UnsafePathException("The path is not valid.");
+        }
+        if (!path.startsWith(folder)) {
+            throw new UnsafePathException("The path leads outside of the folder it has to stay in.");
+        }
+        try {
+            if (!realPathOfExistingPart(path).startsWith(realPathOfExistingPart(folder))) {
+                throw new UnsafePathException("The path leads outside of the folder it has to stay in.");
+            }
+        } catch (IOException e) {
+            throw new UnsafePathException("The path could not be resolved.");
+        }
+        return path.toFile();
+    }
+
+    /**
+     * Gets where a path without <b>.</b> or <b>..</b> parts really leads: the real path of the longest part of it
+     * that exists, with the rest added on. That part is found without following a link at its end, and then the link
+     * is followed, so a link that leads to nothing can't be resolved.
+     */
+    private static Path realPathOfExistingPart(final Path path) throws IOException {
+        Path existing = path;
+        while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+            existing = existing.getParent();
+        }
+        return existing == null ? path : existing.toRealPath().resolve(existing.relativize(path));
+    }
+
+    /**
+     * Resolves a path that a catalog file gives for one of its entries against the catalog's folder, and refuses it if,
+     * as written, it climbs out of that folder.
+     *
+     * <p>Unlike {@link #resolveWithin(File, String)} this does not follow symbolic links: a site or a pipeline may keep a
+     * resource's files on other storage and link them into the resource folder, and those files are served as before.
+     * The path itself may not leave the folder through <b>..</b> parts. It is joined to the folder the way
+     * {@link File#File(File, String)} joins it, so a path that starts with a slash still names something inside the
+     * folder.</p>
+     *
+     * @param root         The catalog's folder.
+     * @param relativePath The path from the catalog entry.
+     *
+     * @return The file the path names, which is the folder itself or something inside it.
+     *
+     * @throws UnsafePathException When the path is null, holds a NUL character, or climbs out of the folder.
+     */
+    public static File resolveWithinAsWritten(final File root, final String relativePath) throws UnsafePathException {
+        if (relativePath == null || relativePath.indexOf('\0') >= 0) {
+            throw new UnsafePathException("The path is not valid.");
+        }
+        final File file = new File(root, relativePath);
+        try {
+            final java.nio.file.Path folder = root.toPath().toAbsolutePath().normalize();
+            if (!file.toPath().toAbsolutePath().normalize().startsWith(folder)) {
+                throw new UnsafePathException("The path leads outside of the folder it has to stay in.");
+            }
+        } catch (java.nio.file.InvalidPathException e) {
+            throw new UnsafePathException("The path is not valid.");
+        }
+        return file;
     }
 
     /**

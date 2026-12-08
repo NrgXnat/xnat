@@ -43,10 +43,12 @@ window.all_items=new Array();
 window.primary_project="$om.getProject()";
 
 #foreach($pp in $om.getSharing_share())
-XNAT.app.shared_projects.push({id:"#escapeCleanHTML($pp.getProperty("project"))",
-     name:"#escapeCleanHTML($!pp.getProjectDisplayID())",
-     label:"#escapeCleanHTML($!pp.getProperty("label"))",
-     group:"#escapeCleanHTML($!pp.getProperty("group"))",
+## These values are shown as HTML by the table below, so they are encoded as HTML, and then escaped for the
+## script string they are written into.
+XNAT.app.shared_projects.push({id:"$!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHtmlText("$!pp.getProperty('project')"))",
+     name:"$!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHtmlText("$!pp.getProjectDisplayID()"))",
+     label:"$!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHtmlText("$!pp.getProperty('label')"))",
+     group:"$!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHtmlText("$!pp.getProperty('group')"))",
      expts:#if($om.getAssessmentCount($pp.getProperty("project")))
 $om.getAssessmentCount($pp.getProperty("project"))
 #else

@@ -113,12 +113,16 @@ public class VerifyEmail extends VelocitySecureScreen {
                         message = "All users with email address " + user.getEmail() + " have been previously verified.";
                     }
 
-                    if (!user.isEnabled() && !autoApproveRegistered) {
+                    // The account is read again, because the copy made before the loop doesn't have what the loop
+                    // saved, and whether this link may log anybody in depends on the account as it is now. Only an
+                    // enabled account is logged in, whether or not registrations are approved automatically.
+                    final UserI verified = Users.getUser(userID);
+                    if (!verified.isEnabled()) {
                         data.setMessage("Thank you for your interest in our site. Your user account will be reviewed and enabled by the site administrator. When this is complete, you will receive an email inviting you to login to the site.");
                         redirectToLogin(data);
                     } else {
                         // Set message to display to the user. You do not need a message informing you of the accounts that were verified if all you did was register and you did not click a verify email link.
-                        XDAT.loginUser(data, user, false);
+                        XDAT.loginUser(data, verified, false);
                         TurbineUtils.setBannerMessage(data, message);
                         doRedirect(data,"Index.vm");
                     }

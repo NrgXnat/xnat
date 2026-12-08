@@ -409,6 +409,10 @@ public class XarImporter extends ImporterHandlerA implements Callable<List<Strin
 	                        FileUtils.MoveFile(f, new File(dest,f.getName()), true);
 	                    }
 	                }
+				} catch (ClientException e) {
+					// A save refused for the request's own content, such as a share label that isn't allowed or one
+					// that is already taken, answers with its own status and message.
+					throw e;
 				} catch (Exception e) {
 					throw new ServerException("ERROR:  Server-side exception (" + e.toString() + ")");
 				}

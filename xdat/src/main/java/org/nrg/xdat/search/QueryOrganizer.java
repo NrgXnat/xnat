@@ -28,6 +28,7 @@ import org.nrg.xft.schema.XMLType;
 import org.nrg.xft.schema.design.SchemaElementI;
 import org.nrg.xft.schema.design.SchemaFieldI;
 import org.nrg.xft.search.CriteriaCollection;
+import org.nrg.xft.search.SearchSqlValidator;
 import org.nrg.xft.search.QueryOrganizerI;
 import org.nrg.xft.security.UserI;
 import org.nrg.xft.utils.XftStringUtils;
@@ -200,13 +201,15 @@ public class QueryOrganizer extends org.nrg.xft.search.QueryOrganizer implements
 
                     SQLQueryField df = (SQLQueryField) ed.getDisplayField(FIELDID);
                     String subquery = df.getSubQuery();
+                    // VALUE comes from the search, which can come from a request. substituteValue puts it in as a
+                    // string or a number, whichever the sub-query has at that spot, so it can't be read as SQL.
                     if (!VALUE.contains(",")){
-                        subquery= StringUtils.replace(subquery, "@WHERE", VALUE);
+                        subquery= SearchSqlValidator.substituteValue(subquery, "@WHERE", VALUE);
                     }else{
                         ArrayList<String> values = XftStringUtils.CommaDelimitedStringToArrayList(VALUE);
                         int count =0;
                         for(String value1:values){
-                            subquery= StringUtils.replace(subquery, "@WHERE" + count++, value1);
+                            subquery= SearchSqlValidator.substituteValue(subquery, "@WHERE" + count++, value1);
                         }
                     }
 

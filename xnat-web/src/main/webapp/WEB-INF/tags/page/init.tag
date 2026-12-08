@@ -45,12 +45,8 @@
         <c:set var="isGuest" value="true" scope="session"/>
     </sec:authorize>
 
+    <%-- The theme is the one the site has configured, not one named in the request. --%>
     <c:set var="themeName" value="${themeService.theme.name}" scope="session"/>
-
-    <%-- if there's a theme specified in the request, use that --%>
-    <c:if test="${empty themeName && not empty param.theme}">
-        <c:set var="themeName" value="${param.theme}" scope="session"/>
-    </c:if>
 
     <%-- set 'siteRoot' to the root of your web app --%>
     <c:set var="siteRoot" value="${pageContext.request.contextPath}" scope="session"/>

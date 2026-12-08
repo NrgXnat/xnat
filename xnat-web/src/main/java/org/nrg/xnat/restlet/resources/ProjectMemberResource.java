@@ -21,6 +21,7 @@ import org.nrg.xdat.XDAT;
 import org.nrg.xdat.display.DisplayManager;
 import org.nrg.xdat.om.XdatUsergroup;
 import org.nrg.xdat.om.XnatProjectdata;
+import org.nrg.xdat.om.base.BaseXnatProjectdata;
 import org.nrg.xdat.security.UserGroupI;
 import org.nrg.xdat.security.helpers.Groups;
 import org.nrg.xdat.security.helpers.Permissions;
@@ -64,7 +65,8 @@ public class ProjectMemberResource extends SecureResource {
         _project = StringUtils.isNotBlank(_projectId) ? XnatProjectdata.getProjectByIDorAlias(_projectId, user, false) : null;
 
         final String groupId = getUrlEncodedParameter(request, "GROUP_ID");
-        _group = findGroup(_projectId, groupId);
+        // The project may be named by an alias, and a group is tagged with the project's own ID.
+        _group = findGroup(_project != null ? _project.getId() : _projectId, groupId);
 
         if (_group == null) {
             log.error("Couldn't find a group for the group ID '{}'", groupId);
@@ -241,12 +243,14 @@ public class ProjectMemberResource extends SecureResource {
         if (StringUtils.isBlank(groupId)) {
             return null;
         }
+        // A group ID is accepted only when the group belongs to the project in the URL. A lookup by ID alone also
+        // finds site-wide groups and other projects' groups.
         final UserGroupI groupById = Groups.getGroup(groupId);
-        if (groupById != null) {
+        if (BaseXnatProjectdata.isGroupOfProject(groupById, projectId)) {
             return groupById;
         }
         final UserGroupI groupByProjectId = Groups.getGroup(projectId + "_" + groupId);
-        if (groupByProjectId != null) {
+        if (BaseXnatProjectdata.isGroupOfProject(groupByProjectId, projectId)) {
             return groupByProjectId;
         }
         if (StringUtils.isNotBlank(projectId)) {

@@ -1,5 +1,6 @@
 package org.nrg.dcm.edit.mizer;
 
+import com.google.common.base.Equivalence;
 import lombok.extern.slf4j.Slf4j;
 import org.nrg.dcm.edit.ScriptApplicator;
 import org.nrg.dicom.mizer.exceptions.MizerException;
@@ -23,6 +24,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.text.MessageFormat;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -33,7 +35,7 @@ import java.util.stream.Collectors;
 public class DE4Mizer extends AbstractMizer {
     public DE4Mizer() {
         super(Collections.singletonList(new VersionString("4.0")));
-        _contextMap = new HashMap<>();
+        _contextMap = new ConcurrentHashMap<>();
     }
 
     /**
@@ -144,18 +146,23 @@ public class DE4Mizer extends AbstractMizer {
 
     @Override
     public void setContext(MizerContextWithScript context) throws MizerException {
-        if (!_contextMap.containsKey(context)) {
-            _contextMap.put(context, createScriptApplicator(context));
+        if (!_contextMap.containsKey(key(context))) {
+            _contextMap.put(key(context), createScriptApplicator(context));
         }
     }
 
     @Override
     public void removeContext(MizerContextWithScript context) {
-        _contextMap.remove(context);
+        _contextMap.remove(key(context));
     }
 
     private ScriptApplicator getScriptApplicator(MizerContextWithScript context) throws MizerException {
-        return (_contextMap.containsKey(context)) ? _contextMap.get(context) : createScriptApplicator(context);
+        final ScriptApplicator cached = _contextMap.get(key(context));
+        return cached != null ? cached : createScriptApplicator(context);
+    }
+
+    private static Equivalence.Wrapper<MizerContextWithScript> key(final MizerContextWithScript context) {
+        return Equivalence.identity().wrap(context);
     }
 
     @Override
@@ -173,5 +180,7 @@ public class DE4Mizer extends AbstractMizer {
         return "1.0";
     }
 
-    private final Map<MizerContextWithScript, ScriptApplicator> _contextMap;
+    // Keyed by the context object that was set, not by an equal one, so two operations that build equal contexts
+    // don't share an applicator and its variables. Operations run on several threads at once.
+    private final Map<Equivalence.Wrapper<MizerContextWithScript>, ScriptApplicator> _contextMap;
 }

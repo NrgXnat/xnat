@@ -24,6 +24,7 @@ import org.nrg.xdat.security.user.exceptions.UserInitException;
 import org.nrg.xdat.security.user.exceptions.UserNotFoundException;
 import org.nrg.xdat.turbine.utils.AccessLogger;
 import org.nrg.xdat.turbine.utils.TurbineUtils;
+import org.nrg.xft.exception.InvalidPermissionException;
 import org.nrg.xft.event.EventUtils;
 import org.nrg.xft.security.UserI;
 import org.nrg.xnat.turbine.utils.ProjectAccessRequest;
@@ -124,7 +125,12 @@ public class XnatAuthenticationFilter extends UsernamePasswordAuthenticationFilt
                     log.warn("User {} tried to access a PAR that is not approved or has already been accepted: {}", username, par.getGuid());
                 } else {
                     final XDATUser user = new XDATUser(username);
-                    par.process(user, true, EventUtils.TYPE.WEB_FORM, "", "");
+                    try {
+                        par.process(user, true, EventUtils.TYPE.WEB_FORM, "", "");
+                    } catch (InvalidPermissionException e) {
+                        // The invitation can't be honoured, but the login itself is good.
+                        log.warn("User {} logged in with a par parameter for a project access request that was refused: {}", username, e.getMessage());
+                    }
                 }
             }
 

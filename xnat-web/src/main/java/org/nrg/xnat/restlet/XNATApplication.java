@@ -47,6 +47,9 @@ public class XNATApplication extends Application {
     @JsonIgnore
     public XNATApplication(Context parentContext) {
         super(parentContext);
+        // The page a resource answers with when it sets an error status and no body writes the status's description as
+        // text. Restlet's own writes it as markup, and descriptions often quote what the request sent.
+        setStatusService(new XnatStatusService());
     }
 
     @Override

@@ -12,7 +12,7 @@
         <input type="text"
             id="$!item.getXSIType()/label"
             name="$!item.getXSIType()/label"
-            value="$!item.getProperty("label")"
+            value="#escapeCleanHTML($!item.getProperty("label"))"
             onkeydown="getSessionSelection(event,this)"
             onkeyup="setSessionValue(this)"
             onblur="confirmValues(false)">

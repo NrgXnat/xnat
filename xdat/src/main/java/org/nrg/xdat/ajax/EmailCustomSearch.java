@@ -11,8 +11,9 @@
 package org.nrg.xdat.ajax;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.text.StringEscapeUtils;
 import org.nrg.xdat.XDAT;
-import org.nrg.xdat.turbine.utils.AdminUtils;
+import org.nrg.xdat.security.helpers.EmailRecipients;
 import org.nrg.xdat.turbine.utils.TurbineUtils;
 import org.nrg.xft.db.PoolDBUtils;
 import org.nrg.xft.security.UserI;
@@ -25,6 +26,9 @@ import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.List;
+import java.util.Optional;
+import java.util.regex.Matcher;
 
 public class EmailCustomSearch {
     private static final Logger logger = LoggerFactory.getLogger(EmailCustomSearch.class);
@@ -34,46 +38,34 @@ public class EmailCustomSearch {
 
         UserI user = XDAT.getUserDetails();
 
-        String _return = "<DIV class=\"error\">Unknown Exception</DIV>";
+        String _return;
         if (XDAT.getNotificationsPreferences().getSmtpEnabled()) {
-            if (user != null) {
-                String toAddress = req.getParameter("toAddress");
-                String ccAddress = req.getParameter("ccAddress");
-                String bccAddress = req.getParameter("bccAddress");
-                String subject = req.getParameter("subject");
-                String message = req.getParameter("message");
+            if (user != null && !user.isGuest()) {
+                // The message goes to the To addresses only: XNAT's pages send no others.
+                final List<String> tos = EmailRecipients.split(req.getParameter("toAddress"));
+                final Optional<String> refusal = tos.isEmpty() ? Optional.of(NO_RECIPIENTS) : EmailRecipients.refusal(user, tos);
+                if (refusal.isPresent()) {
+                    response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                    _return = "<DIV class=\"error\">" + refusal.get() + "</DIV>";
+                } else {
+                    String subject = req.getParameter("subject");
+                    String message = req.getParameter("message");
+                    String[] bccs = XDAT.getNotificationsPreferences().getCopyAdminOnPageEmails() ? StringUtils.split(XDAT.getSiteConfigPreferences().getAdminEmail(), ", ") : null;
 
-                if (XDAT.getNotificationsPreferences().getCopyAdminOnPageEmails()) {
-                    if (StringUtils.isBlank(bccAddress)) {
-                        bccAddress = XDAT.getSiteConfigPreferences().getAdminEmail();
-                    } else {
-                        bccAddress += ", " + XDAT.getSiteConfigPreferences().getAdminEmail();
-                    }
-                }
-
-                // Split each string on commas and whitespace.
-                String[] tos = StringUtils.split(toAddress, ", ");
-                String[] ccs = StringUtils.split(ccAddress, ", ");
-                String[] bccs = StringUtils.split(bccAddress, ", ");
-
-                if (toAddress != null || ccAddress != null || bccAddress != null) {
                     try {
                         Object search_id = PoolDBUtils.LogCustomSearch(user.getUsername(), xmlString, user.getDBName());
-
-                        if (XDAT.getNotificationsPreferences().getSmtpEnabled()) {
-                            String formattedMessage = formatHtmlMessage(req, user, message, search_id);
-                            XDAT.getMailService().sendHtmlMessage(user.getEmail(), tos, ccs, bccs, subject, formattedMessage);
-                            _return = ("<DIV class=\"warning\">Message sent.</DIV>");
-                        } else {
-                            _return = ("<DIV class=\"error\">Unable to send mail.</DIV>");
-                        }
+                        String formattedMessage = formatHtmlMessage(user, message, search_id);
+                        XDAT.getMailService().sendHtmlMessage(user.getEmail(), tos.toArray(new String[0]), null, bccs, subject, formattedMessage);
+                        _return = ("<DIV class=\"warning\">Message sent.</DIV>");
                     } catch (Exception e) {
                         logger.error("", e);
                         _return = ("<DIV class=\"error\">Unable to send mail.</DIV>");
                     }
                 }
             } else {
-                _return = "<DIV class=\"error\">Missing User Account</DIV>";
+                // The guest account doesn't send email.
+                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                _return = "<DIV class=\"error\">" + EmailRecipients.LOG_IN + "</DIV>";
             }
         } else {
             _return = "<DIV class=\"error\">SMTP disabled.</DIV>";
@@ -107,31 +99,36 @@ public class EmailCustomSearch {
 
     }
     
-	private String formatHtmlMessage(HttpServletRequest req, UserI user, String msg, Object search_id) {
-		if (req.getParameter("htmlmessage") == null) {
-            try {
-                String body = XDAT.getNotificationsPreferences().getEmailMessageDataAlertCustom();
-                body = XDAT.getNotificationsPreferences().replaceCommonAnchorTags(body, user);
-                body = body.replaceAll("USER_LASTNAME", user.getLastname());
-                String requestLink = TurbineUtils.GetFullServerPath() + "/app/action/DisplaySearchAction" + "/search_id/" + search_id;
-                String requestLinkFull = "<a href=\"" + requestLink + "\">this link</a>";
+	private String formatHtmlMessage(UserI user, String msg, Object search_id) {
+        try {
+            String body = XDAT.getNotificationsPreferences().getEmailMessageDataAlertCustom();
+            body = XDAT.getNotificationsPreferences().replaceCommonAnchorTags(body, user);
+            body = body.replaceAll("USER_LASTNAME", user.getLastname());
+            String requestLink = TurbineUtils.GetFullServerPath() + "/app/action/DisplaySearchAction" + "/search_id/" + search_id;
+            String requestLinkFull = "<a href=\"" + requestLink + "\">this link</a>";
 
-                body = body.replaceAll("REQUEST_LINK", requestLinkFull);
-                body = body.replaceAll("SENDER_MESSAGE", msg);
-                Date date = Calendar.getInstance().getTime();
-                String dateString = TurbineUtils.GetInstance().formatDateTime(date);
-                body = body.replaceAll("TIME_SENT", dateString);
-                String helpContact = "<a href=\"mailto:" + XDAT.getNotificationsPreferences().getHelpContactInfo() + "\">" + TurbineUtils.GetSystemName()+ " help</a>";
-                body = body.replaceAll("HELP_CONTACT", helpContact);
+            body = body.replaceAll("REQUEST_LINK", requestLinkFull);
+            body = insertSenderMessage(body, msg);
+            Date date = Calendar.getInstance().getTime();
+            String dateString = TurbineUtils.GetInstance().formatDateTime(date);
+            body = body.replaceAll("TIME_SENT", dateString);
+            String helpContact = "<a href=\"mailto:" + XDAT.getNotificationsPreferences().getHelpContactInfo() + "\">" + TurbineUtils.GetSystemName()+ " help</a>";
+            body = body.replaceAll("HELP_CONTACT", helpContact);
 
-                return body;
-            } catch (Exception e) {
-                logger.error("",e);
-                return "error";
-            }
-        }else{
-            return req.getParameter("htmlmessage");
+            return body;
+        } catch (Exception e) {
+            logger.error("",e);
+            return "error";
         }
-
     }
+
+    /**
+     * Puts the sender's message into the email template as text: it is escaped as HTML, and $ and \ in it are copied
+     * as they are.
+     */
+    private static String insertSenderMessage(final String body, final String message) {
+        return body.replaceAll("SENDER_MESSAGE", Matcher.quoteReplacement(StringEscapeUtils.escapeHtml4(StringUtils.defaultString(message))));
+    }
+
+    private static final String NO_RECIPIENTS = "Enter the email address of at least one recipient.";
 }

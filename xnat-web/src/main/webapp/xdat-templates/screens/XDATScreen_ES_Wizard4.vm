@@ -78,10 +78,10 @@
 				#end
 					#if ($item.getProperty("xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field"))
 						#if($item.isPKField("xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field") && (!$vr.getField("xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field")))
-						<input size="50" ID="psf$c" type="hidden" name="xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field" value="$item.getProperty("xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field")"/>
+						<input size="50" ID="psf$c" type="hidden" name="xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field" value="#escapeCleanHTML($item.getProperty("xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field"))"/>
 						$item.getProperty("xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field")
 						#else
-						<input size="50" ID="psf$c" type="text" name="xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field" value="$item.getProperty("xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field")"/>
+						<input size="50" ID="psf$c" type="text" name="xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field" value="#escapeCleanHTML($item.getProperty("xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field"))"/>
 						#end
 					#else
 					<input size="50" ID="psf$c" type="text" name="xdat:element_security.primary_security_fields.primary_security_field__${c}.primary_security_field" value=""/>

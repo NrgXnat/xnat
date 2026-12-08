@@ -37,6 +37,7 @@ import org.nrg.xft.schema.XFTManager;
 import org.nrg.xft.search.CriteriaCollection;
 import org.nrg.xft.search.SQLClause;
 import org.nrg.xft.search.SearchCriteria;
+import org.nrg.xft.search.SearchSqlValidator;
 import org.nrg.xft.search.TableSearch;
 import org.nrg.xft.security.SecurityManagerI;
 import org.nrg.xft.security.UserI;
@@ -2123,27 +2124,23 @@ public class DBAction {
     public static String ValueParser(Object object, GenericWrapperField field, boolean allowInvalidValues) throws XFTInitException, InvalidValueException {
         if (field != null) {
             if (field.isReference()) {
+                // A column that points at another table is formatted as that table's key is. Only working out
+                // which key that is sits in the try block, so a value that the key's formatting refuses stays
+                // refused.
+                final GenericWrapperField foreignKey;
                 try {
-                    GenericWrapperElement foreign    = (GenericWrapperElement) field.getReferenceElement();
-                    GenericWrapperField   foreignKey = foreign.getAllPrimaryKeys().getFirst();
-                    return ValueParser(object, foreignKey, allowInvalidValues);
+                    GenericWrapperElement foreign = (GenericWrapperElement) field.getReferenceElement();
+                    foreignKey = foreign.getAllPrimaryKeys().getFirst();
                 } catch (Exception e) {
-                    return object.toString();
+                    return valueOfUnknownType(object);
                 }
+                return ValueParser(object, foreignKey, allowInvalidValues);
             }
 
 
             String type = buildType(field);
             if (type.equalsIgnoreCase("")) {
-                if (object instanceof String) {
-                    if (object.toString().equalsIgnoreCase(NULL)) {
-                        return NULL;
-                    } else {
-                        return "'" + object.toString() + "'";
-                    }
-                } else {
-                    return object.toString();
-                }
+                return valueOfUntypedColumn(object);
             } else if (type.equalsIgnoreCase("LONGVARCHAR")) {
                 return "'" + XftStringUtils.CleanForSQLValue(object.toString()) + "'";
             } else if (type.equalsIgnoreCase("jsonb")) {
@@ -2167,6 +2164,44 @@ public class DBAction {
                 return object.toString();
             }
         }
+    }
+
+    /**
+     * Formats a value for a column that has no type. Text always goes in between quotes, with its own quotes doubled,
+     * so text that reads as a number, such as 007, is stored as it is written. Any other value is formatted as
+     * {@link #valueOfUnknownType(Object)} formats it.
+     *
+     * @param object The value.
+     *
+     * @return The value as it is written into SQL.
+     */
+    static String valueOfUntypedColumn(final Object object) {
+        if (object instanceof String text) {
+            return text.equalsIgnoreCase(NULL) ? NULL : "'" + XftStringUtils.CleanForSQLValue(text) + "'";
+        }
+        return valueOfUnknownType(object);
+    }
+
+    /**
+     * Formats a value for a column whose type can't be told. A number goes in as it is. Anything else is text, and
+     * goes in between quotes with its own quotes doubled, so it can't be read as part of the statement.
+     *
+     * @param object The value.
+     *
+     * @return The value as it is written into SQL.
+     */
+    static String valueOfUnknownType(final Object object) {
+        if (object == null) {
+            return NULL;
+        }
+        if (object instanceof Number || object instanceof Boolean) {
+            return object.toString();
+        }
+        final String text = object.toString();
+        if (text.equalsIgnoreCase(NULL)) {
+            return NULL;
+        }
+        return SearchSqlValidator.isNumericLiteral(text) ? text.trim() : "'" + XftStringUtils.CleanForSQLValue(text) + "'";
     }
 
     private static final Map<String, Integer> TYPE_MAPPING = Stream.of(
@@ -2227,17 +2262,23 @@ public class DBAction {
         return "'%s'".formatted(o);
     }
 
-    private static String numericValueParser(final String object){
+    /**
+     * Formats a value for a numeric column. A number goes into the SQL with no quotes around it, so the database
+     * reads whatever is there as SQL. Anything that is not a number, or one of the special values below, is refused.
+     */
+    private static String numericValueParser(final String object) throws InvalidValueException {
         if (StringUtils.equalsIgnoreCase(object,NAN)) {
-            return toStringWrap(object);
-        } else if (StringUtils.equalsIgnoreCase(object,INFINITY_ABR) || StringUtils.equalsIgnoreCase(object,QUOTED_INFINITY)) {
+            return toStringWrap(NAN);
+        } else if (StringUtils.equalsIgnoreCase(object,INFINITY_ABR) || StringUtils.equalsIgnoreCase(object,INFINITY) || StringUtils.equalsIgnoreCase(object,QUOTED_INFINITY)) {
             return QUOTED_INFINITY;
-        } else if (StringUtils.equalsIgnoreCase(object,NEGATIVE_INFINITY_ABR) || StringUtils.equalsIgnoreCase(object,NEGATIVE_INFINITY)) {
+        } else if (StringUtils.equalsIgnoreCase(object,NEGATIVE_INFINITY_ABR) || StringUtils.equalsIgnoreCase(object,NEGATIVE_INFINITY) || StringUtils.equalsIgnoreCase(object,QUOTED_NEGATIVE_INFINITY)) {
             return QUOTED_NEGATIVE_INFINITY;
-        } else if (StringUtils.equals(object,StringUtils.EMPTY)) {
+        } else if (StringUtils.isBlank(object)) {
             return NULL;
+        } else if (SearchSqlValidator.isNumericLiteral(object)) {
+            return object.trim();
         } else {
-            return object;
+            throw new InvalidValueException("\"" + StringUtils.abbreviate(object, 40) + "\" is not a number.");
         }
     }
 
@@ -2337,7 +2378,8 @@ public class DBAction {
         } else if(NUMERIC_TYPES.contains(typeLower)){
             return numericValueParser(object.toString());
         }  else if(NO_CHANGE_TYPES.contains(typeLower)){
-            return object.toString();
+            // These are the small integer types. Like the other numbers they go into the SQL unquoted.
+            return numericValueParser(object.toString());
         }  else if(STRING_WRAP_TYPES.contains(typeLower)){
             return toStringWrap(XftStringUtils.CleanForSQLValue(object.toString()));
         } else if (type.equalsIgnoreCase(DATE_TIME)) {
@@ -2364,7 +2406,10 @@ public class DBAction {
                 return toStringWrap(XftStringUtils.CleanForSQLValue(object.toString()));
             }
         } else {
-            return object.toString();
+            // A type this method has no rule for, such as xs:duration or one a plugin schema brings. A number can go
+            // in as it is. Anything else is text, and unquoted text would be read by the database as SQL.
+            final String text = object.toString();
+            return SearchSqlValidator.isNumericLiteral(text) ? text.trim() : toStringWrap(XftStringUtils.CleanForSQLValue(text));
         }
     }
 

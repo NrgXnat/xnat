@@ -715,6 +715,32 @@ public class XftStringUtils {
 		return !StringUtils.isBlank(s) && REGEX_VALID_ID.matcher(s).matches();
 	}
 
+	/**
+	 * Tells whether a label that is not held to {@link #isValidId(String)} is at least free of the characters that
+	 * end a quoted value or begin markup: the two quotes, the angle brackets, the backslash and control characters.
+	 *
+	 * <p>The label an item has in a project it is shared into is such a label. Sites have labels with spaces and dots
+	 * in them, so it can't be held to the rule for an ID. A value typed into a form never holds a quote or an angle
+	 * bracket, because a form save stores those as entities, so this only refuses what a hand-made request could put
+	 * there.</p>
+	 *
+	 * @param label The label. A blank label is fine: it means there is none.
+	 *
+	 * @return <b>true</b> if the label holds none of those characters.
+	 */
+	public static boolean isPlainLabel(final String label) {
+		if (label == null) {
+			return true;
+		}
+		for (int index = 0; index < label.length(); index++) {
+			final char character = label.charAt(index);
+			if (character < 0x20 || character == 0x7f || character == '\'' || character == '"' || character == '<' || character == '>' || character == '\\') {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	public static boolean OccursBefore(String root,String f, String l) {
 		return !(root == null || f == null || l == null) && !(!root.contains(f) || !root.contains(l)) && root.indexOf(f) < root.indexOf(l);
 	}

@@ -19,6 +19,7 @@ import org.apache.velocity.context.Context;
 import org.nrg.xdat.XDAT;
 import org.nrg.xdat.display.DisplayManager;
 import org.nrg.xdat.om.XnatProjectdata;
+import org.nrg.xdat.om.base.BaseXnatProjectdata;
 import org.nrg.xdat.security.UserGroupI;
 import org.nrg.xdat.security.helpers.Groups;
 import org.nrg.xdat.security.helpers.UserHelper;
@@ -31,14 +32,17 @@ import org.nrg.xft.event.EventUtils;
 import org.nrg.xft.event.XftItemEventI;
 import org.nrg.xft.event.persist.PersistentWorkflowI;
 import org.nrg.xft.exception.DBPoolException;
+import org.nrg.xft.exception.InvalidPermissionException;
 import org.nrg.xft.security.UserI;
 import org.nrg.xnat.exceptions.XFTItemNotFoundException;
 import org.nrg.xnat.exceptions.XNATException;
 import org.nrg.xnat.utils.WorkflowUtils;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
 import javax.mail.MessagingException;
 import java.io.StringWriter;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
@@ -253,62 +257,62 @@ public class ProjectAccessRequest {
             CreatePARTable();
         }
 
+        // Every value here is bound, never written into the SQL text. The project, level and email of a request
+        // all come from requests.
+        final MapSqlParameterSource parameters = new MapSqlParameterSource("projectId", _projectId).addValue("level", _level);
+        final StringBuilder         query;
         if (_requestId == null) {
             // New request
-            StringBuilder query = new StringBuilder("INSERT INTO xs_par_table (proj_id, level, user_id");
-            if (_approved !=null) {
+            query = new StringBuilder("INSERT INTO xs_par_table (proj_id, level, user_id");
+            if (_approved != null) {
                 query.append(", approval_date, approved, approver_id");
             }
-            query.append(")");
-            query.append(" VALUES ('").append(_projectId).append("', '").append(_level).append("', ");
-            query.append(_userId != null ? _userId : "NULL");
+            query.append(") VALUES (:projectId, :level, :userId");
+            parameters.addValue("userId", _userId);
             if (_approved != null) {
-                if (_approvalDate == null) {
-                    query.append(", NOW()");
-                } else {
-                    query.append(", '").append(_approvalDate.toString()).append("'");
-                }
-                query.append(",").append(_approved).append(",").append(user.getID());
+                query.append(", ").append(approvalDateExpression(parameters)).append(", :approved, :approverId");
+                parameters.addValue("approved", _approved).addValue("approverId", user.getID());
             }
-            query.append(");");
-            PoolDBUtils.ExecuteNonSelectQuery(query.toString(), user.getDBName(), user.getLogin());
+            query.append(")");
         } else {
             // Existing request
-            StringBuilder query = new StringBuilder("UPDATE xs_par_table SET proj_id='");
-            query.append(_projectId).append("', level='").append(_level).append("'");
-
-            if(_userId != null) {
-                query.append(", user_id=").append(_userId);
+            query = new StringBuilder("UPDATE xs_par_table SET proj_id = :projectId, level = :level");
+            if (_userId != null) {
+                query.append(", user_id = :userId");
+                parameters.addValue("userId", _userId);
             }
-            if(_email != null) {
-                query.append(", email='").append(_email).append("'");
+            if (_email != null) {
+                query.append(", email = :email");
+                parameters.addValue("email", _email);
             }
             if (_approved != null) {
-                if (_approvalDate == null) {
-                    query.append(", approval_date=NOW()");
-                } else {
-                    query.append(", approval_date='").append(_approvalDate.toString()).append("'");
-                }
-                query.append(" ,approved=").append(_approved);
+                query.append(", approval_date = ").append(approvalDateExpression(parameters)).append(", approved = :approved");
+                parameters.addValue("approved", _approved);
             }
-
-            query.append(" WHERE par_id=").append(_requestId).append(";");
-
-            PoolDBUtils.ExecuteNonSelectQuery(query.toString(), user.getDBName(), user.getLogin());
+            query.append(" WHERE par_id = :requestId");
+            parameters.addValue("requestId", _requestId);
         }
+        XDAT.getNamedParameterJdbcTemplate().update(query.toString(), parameters);
+    }
+
+    private String approvalDateExpression(final MapSqlParameterSource parameters) {
+        if (_approvalDate == null) {
+            return "NOW()";
+        }
+        parameters.addValue("approvalDate", new Timestamp(_approvalDate.getTime()));
+        return ":approvalDate";
     }
 
     /**
-     * Processes the project access request, setting the <b>user</b> as the accepting or declining user. Note that this
-     * will also process all other requests associated with the same email as this request. This does <i>not</i> find
-     * all requests with the same email as the specified user, just those with the same email as the initial request.
-     * However, all processed requests are set to the email of the actual user object as they're processed.
+     * Processes the project access request, setting the <b>user</b> as the accepting or declining user. If the user's
+     * email is the address this request was sent to, ignoring case, this also processes the other open requests sent
+     * to that address. A user with another email processes only this request, which is then set to the user's email.
      * @param user         The user who accepts or declines the request.
      * @param accept       Whether the request was accepted or declined.
      * @param eventType    A system event for tracking requests.
      * @param reason       The reason for the operation.
      * @param comment      Any related comments.
-     * @return A list of all of the project access requests associated with the original email and accepted or declined.
+     * @return The display names of the projects whose requests were accepted or declined.
      * @throws Exception When an unexpected error occurs.
      */
     public List<String> process(UserI user, boolean accept, EventUtils.TYPE eventType, String reason, String comment) throws Exception {
@@ -320,7 +324,7 @@ public class ProjectAccessRequest {
     }
 
     public static ProjectAccessRequest RequestPARById(Integer id, UserI user) {
-        return RequestPAR(PAR_BY_ID.formatted(id.toString()), user);
+        return id == null ? null : findOne("par_id = :id", new MapSqlParameterSource("id", id), user);
     }
 
     public static ProjectAccessRequest RequestPARByGUID(String guid, UserI user) {
@@ -328,19 +332,98 @@ public class ProjectAccessRequest {
         if (guid == null || !GUID_PATTERN.matcher(guid).matches()) {
             return null;
         }
-        return RequestPAR(PAR_BY_GUID.formatted(guid), user);
+        return findOne("guid = :guid", new MapSqlParameterSource("guid", guid), user);
     }
 
     private static final Pattern GUID_PATTERN = Pattern.compile("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$");
 
     public static ProjectAccessRequest RequestPARByUserProject(Integer userId, String projectId, UserI user) {
-        return RequestPAR(PAR_BY_USER_AND_PROJ_ID.formatted(userId.toString(), projectId), user);
+        return findOne("user_id = :userId AND proj_id = :projectId", new MapSqlParameterSource("userId", userId).addValue("projectId", projectId), user);
     }
 
     public static List<ProjectAccessRequest> RequestPARsByUserEmail(String email, UserI user) {
-        return RequestPARs(PAR_BY_EMAIL.formatted(email), user);
+        return find("xs_par_table.email = :email AND approval_date IS NULL", new MapSqlParameterSource("email", email), user);
     }
 
+    /**
+     * Finds the requests that match a condition. The condition is SQL written in this class, with a named
+     * parameter wherever a value goes, and the values are bound. An email address or a project ID can hold a quote
+     * mark, so none of them may be written into the SQL text.
+     *
+     * @param where      The condition, with named parameters.
+     * @param parameters The values for the parameters.
+     * @param user       The user making the request, for the log. May be null.
+     *
+     * @return The matching requests. Empty if there are none or the query fails.
+     */
+    private static List<ProjectAccessRequest> find(final String where, final MapSqlParameterSource parameters, final UserI user) {
+        try {
+            if (!CREATED_PAR_TABLE.get()) {
+                CreatePARTable();
+            }
+            return XDAT.getNamedParameterJdbcTemplate().query(QUERY_GET_PAR_WHERE + where, parameters, (results, index) -> {
+                final Object[] row = new Object[PAR_COLUMN_COUNT];
+                for (int column = 0; column < row.length; column++) {
+                    row[column] = results.getObject(column + 1);
+                }
+                final ProjectAccessRequest par = new ProjectAccessRequest();
+                par.initializeFromDataRow(row);
+                return par;
+            });
+        } catch (Exception exception) {
+            _logger.error("Error occurred while requesting project access requests for user [" + (user != null ? user.getUsername() : null) + "] where " + where, exception);
+            return new ArrayList<>();
+        }
+    }
+
+    private static ProjectAccessRequest findOne(final String where, final MapSqlParameterSource parameters, final UserI user) {
+        final List<ProjectAccessRequest> found = find(where, parameters, user);
+        if (found.size() > 1) {
+            _logger.info("Found " + found.size() + " results for project access request search, should return one and only one, where " + where);
+        }
+        return found.isEmpty() ? null : found.get(0);
+    }
+
+    /**
+     * Finds the group a request's level names, among the project's own groups. A level is either a group's full ID
+     * or the part after the project's ID, such as <b>member</b>.
+     *
+     * <p>A level is stored as the requester or inviter wrote it. A group that is not tagged with the project is
+     * never returned, whatever its ID looks like.</p>
+     *
+     * @param projectId The project's ID.
+     * @param level     The level from the request.
+     *
+     * @return The group, or null if the level names no group of the project.
+     */
+    public static UserGroupI findProjectGroup(final String projectId, final String level) {
+        if (StringUtils.isAnyBlank(projectId, level)) {
+            return null;
+        }
+        for (final String groupId : Arrays.asList(level, projectId + "_" + level, projectId + "_" + level.toLowerCase())) {
+            final UserGroupI group = Groups.getGroup(groupId);
+            if (BaseXnatProjectdata.isGroupOfProject(group, projectId)) {
+                return group;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Tests whether this is an invitation: a project owner asked someone, by email, to join. The other kind of
+     * request is one a user files for themselves, which a project owner approves or declines.
+     *
+     * @return <b>true</b> if this request is an invitation, <b>false</b> otherwise.
+     */
+    public boolean isInvitation() {
+        return StringUtils.isNotBlank(_guid) && StringUtils.isNotBlank(_email);
+    }
+
+    /**
+     * @deprecated The condition is run as SQL as it is written. Nothing in XNAT calls this now. Use the methods that
+     *             take the values to look for.
+     */
+    @Deprecated
     public static ProjectAccessRequest RequestPAR(String where, UserI user) {
         try {
             String query = getPARQuery(where);
@@ -351,6 +434,11 @@ public class ProjectAccessRequest {
         }
     }
 
+    /**
+     * @deprecated The condition is run as SQL as it is written. Nothing in XNAT calls this now. Use the methods that
+     *             take the values to look for.
+     */
+    @Deprecated
     public static List<ProjectAccessRequest> RequestPARs(String where, UserI user) {
         final List<ProjectAccessRequest> PARs = new ArrayList<>();
         try {
@@ -397,8 +485,12 @@ public class ProjectAccessRequest {
                 CreatePARTable();
             }
 
-            String query = "INSERT INTO xs_par_table (proj_id,user_id,level) VALUES ('%s', %d, '%s');".formatted(pID, user.getID(), StringUtils.remove(level, '\''));
-            PoolDBUtils.ExecuteNonSelectQuery(query, user.getDBName(), user.getLogin());
+            if (findProjectGroup(pID, level) == null) {
+                _logger.warn("Refused a request by " + user.getUsername() + " for access to project " + pID + ": the level asked for is not one of the project's groups.");
+                return;
+            }
+            XDAT.getNamedParameterJdbcTemplate().update("INSERT INTO xs_par_table (proj_id, user_id, level) VALUES (:projectId, :userId, :level)",
+                                                        new MapSqlParameterSource("projectId", pID).addValue("userId", user.getID()).addValue("level", level));
         } catch (Exception e) {
             _logger.error("", e);
         }
@@ -474,17 +566,29 @@ public class ProjectAccessRequest {
 	             CreatePARTable();
 	         }
 
-	         invitee = StringUtils.remove(invitee, '\'');
+            // The level has to be one of this project's groups. It is checked again when the invitation is accepted,
+            // but an invitation to a level that could never be granted should not be sent at all.
+            if (findProjectGroup(project.getId(), access_level) == null) {
+                throw new InvalidPermissionException("The level " + StringUtils.abbreviate(access_level, 40) + " is not one of the groups of project " + project.getId());
+            }
+
             String guid = UUID.randomUUID().toString();
 
-            PoolDBUtils.ExecuteNonSelectQuery("INSERT INTO xs_par_table (email, guid, proj_id, approver_id, level) VALUES ('" + invitee + "', '" + guid + "', '" + project.getId() + "', " + user.getID() + ", '" + access_level + "');", user.getDBName(), user.getLogin());
+            // The values are bound, so an address with an apostrophe in it is stored as it is, and the invitation
+            // goes to that address.
+            XDAT.getNamedParameterJdbcTemplate().update("INSERT INTO xs_par_table (email, guid, proj_id, approver_id, level) VALUES (:email, :guid, :projectId, :approverId, :level)",
+                                                        new MapSqlParameterSource("email", invitee).addValue("guid", guid).addValue("projectId", project.getId()).addValue("approverId", user.getID()).addValue("level", access_level));
 
-            request = RequestPAR("xs_par_table.email = '" + invitee + "' AND guid = '" + guid + "' AND proj_id = '" + project.getId() + "' AND approved IS NULL", user);
-	    } catch (SQLException exception) {
-	         _logger.error("Error occurred while running SQL query", exception);
+            request = findOne("xs_par_table.email = :email AND guid = :guid AND proj_id = :projectId AND approved IS NULL",
+                              new MapSqlParameterSource("email", invitee).addValue("guid", guid).addValue("projectId", project.getId()), user);
+	    } catch (InvalidPermissionException exception) {
+	         throw exception;
 	    } catch (Exception exception) {
 	         _logger.error("General error occurred when inviting user " + invitee, exception);
 	    }
+        if (request == null) {
+            throw new Exception("The invitation to project " + project.getId() + " could not be stored.");
+        }
 
         String bcc = null;
         if (ArcSpecManager.GetInstance().getEmailspecifications_projectAccess()) {
@@ -516,14 +620,27 @@ public class ProjectAccessRequest {
 
     }
 
-    @SuppressWarnings({"unused", "RedundantThrows"})
-    private ProjectAccessRequest() throws SQLException, DBPoolException {
+    private ProjectAccessRequest() {
         // Here for creation of objects from initialization functions.
     }
 
     private List<String> process(final UserI user, final boolean accept, final EventUtils.TYPE eventType, final String reason, final String comment, final boolean processRelated) throws Exception {
 
         final String parEmail = getEmail();
+
+        // Accepting adds the caller to a group, so everything that could refuse it is checked before the request
+        // is marked approved.
+        //
+        // Only an invitation is accepted by the person it names. A request a user filed for themselves is approved
+        // by a project owner, through ProcessAccessRequest, and not by the requester.
+        if (accept && !isInvitation()) {
+            throw new InvalidPermissionException("The request " + _requestId + " for access to project " + _projectId + " is not an invitation, so it can't be accepted by the user it is for.");
+        }
+        final XnatProjectdata acceptedProject = accept ? getXnatProjectdatasById(_projectId, null, false) : null;
+        final UserGroupI      acceptedGroup   = acceptedProject != null ? findProjectGroup(acceptedProject.getId(), _level) : null;
+        if (accept && acceptedGroup == null) {
+            throw new InvalidPermissionException("The request " + _requestId + " asks for a level that is not one of the groups of project " + _projectId + ".");
+        }
 
     	setUserId(user.getID());
 		setApproved(accept);
@@ -535,7 +652,7 @@ public class ProjectAccessRequest {
 
 		if (accept) {
 
-            final XnatProjectdata     project   = getXnatProjectdatasById(_projectId, null, false);
+            final XnatProjectdata     project   = acceptedProject;
             final PersistentWorkflowI workflow  = WorkflowUtils.getOrCreateWorkflowData(null, user, SCHEMA_ELEMENT_NAME, _projectId, _projectId, EventUtils.newEventInstance(EventUtils.CATEGORY.PROJECT_ACCESS, eventType, EventUtils.ADD_USER_TO_PROJECT, reason, comment));
             final EventMetaI          eventInfo = workflow.buildEvent();
 
@@ -546,11 +663,7 @@ public class ProjectAccessRequest {
                     }
                 }
 
-				if (!_level.startsWith(project.getId())) {
-					_level = project.getId() + "_" + _level;
-				}
-
-				final UserGroupI group = Groups.addUserToGroup(_level, user, user, eventInfo);
+				final UserGroupI group = Groups.addUserToGroup(acceptedGroup.getId(), user, user, eventInfo);
                 Groups.updateUserForGroup(user, group.getId(), group);
 
                 XDAT.triggerXftItemEvent(project, XftItemEventI.UPDATE, ImmutableMap.of(OPERATION, Groups.OPERATION_ADD_USERS, Groups.USERS, Collections.singleton(user.getUsername())));
@@ -570,7 +683,9 @@ public class ProjectAccessRequest {
         List<String> processedProjects = new ArrayList<String>() {{
             add(getProjectByIDorAlias(getProjectId(), user, false).getDisplayName());
         }};
-        if (processRelated) {
+        // The other open requests sent to the same address are processed only for an account with that address. An
+        // account with another address processes just the one request whose link it was given.
+        if (processRelated && StringUtils.equalsIgnoreCase(parEmail, user.getEmail())) {
             processedProjects.addAll(processRelatedPARs(parEmail, user, accept, eventType, reason, comment));
         }
         return processedProjects;
@@ -651,6 +766,8 @@ public class ProjectAccessRequest {
     }
 
     private static final Logger _logger = Logger.getLogger(ProjectAccessRequest.class);
+    private static final int    PAR_COLUMN_COUNT    = 11;
+    private static final String QUERY_GET_PAR_WHERE = "SELECT par_id, proj_id, level, create_date, user_id, approval_date, approved, approver_id, firstname || ' ' || lastname || '(' || xdat_user.email || ')' as user_string, xs_par_table.email, guid FROM xs_par_table LEFT JOIN xdat_user ON xs_par_table.user_id = xdat_user.xdat_user_id WHERE ";
     private static final String QUERY_GET_PAR = "SELECT par_id, proj_id, level, create_date, user_id, approval_date, approved, approver_id, firstname || ' ' || lastname || '(' || xdat_user.email || ')' as user_string, xs_par_table.email, guid FROM xs_par_table LEFT JOIN xdat_user ON xs_par_table.user_id = xdat_user.xdat_user_id WHERE %s;";
     private static final AtomicBoolean CREATED_PAR_TABLE = new AtomicBoolean();
 

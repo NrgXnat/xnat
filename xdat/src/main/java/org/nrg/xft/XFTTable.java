@@ -13,6 +13,7 @@ import java.sql.Time;
 import org.apache.commons.text.StringEscapeUtils;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.nrg.xdat.turbine.utils.TurbineUtils;
 import org.nrg.xft.db.PoolDBUtils;
 import org.nrg.xft.exception.DBPoolException;
 import org.nrg.xft.search.SQLClause;
@@ -972,9 +973,12 @@ public class XFTTable implements XFTTableI {
     public void toHTML(boolean insertTDTags, Writer writer, Map<String, Map<String, String>> cp) throws IOException {
         writer.write("<table class=\"x_rs_t\" cellpadding=\"0\" cellspacing=\"0\">");
         writer.write("\n<thead class=\"x_rs_thead\">\n<tr class=\"x_rs_tr_head\">");
+        // When this method writes the cells itself, what goes into them is data: a scan type, a file name, a label.
+        // It is written as text. When the caller's values bring their own cells, they are finished markup and are
+        // written as they are.
         for (int i = 0; i < this.numCols; i++) {
             if (insertTDTags) {
-                writer.write("<th>" + columns[i] + "</th>");
+                writer.write("<th>" + TurbineUtils.escapeHtmlText(columns[i]) + "</th>");
             } else {
                 writer.write(this.getColumns()[i]);
             }
@@ -996,6 +1000,9 @@ public class XFTTable implements XFTTableI {
                     }
 
                     String value = ValueParserNoNewline(row[i]);
+                    if (insertTDTags) {
+                        value = TurbineUtils.escapeHtmlText(value);
+                    }
 
                     if (cp != null && cp.containsKey(this.getColumns()[i]) && cp.get(this.getColumns()[i]).containsKey("serverRoot")) {
                         value = "<a href='" + cp.get(this.getColumns()[i]).get("serverRoot") + value + "'>" + value + "</a>";

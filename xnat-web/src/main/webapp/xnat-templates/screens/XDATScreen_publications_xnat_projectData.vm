@@ -1,6 +1,6 @@
 <DIV class="edit_header2">$displayManager.getSingularDisplayNameForProject() Publications Management</DIV>
 <form name="form1" method="post" action="$link.setAction("ModifyItem")">
-		<input id="xnat:projectData/ID" type="hidden" name="xnat:projectData/ID" value="$item.getStringProperty("xnat:projectData/ID")"/>
+		<input id="xnat:projectData/ID" type="hidden" name="xnat:projectData/ID" value="#escapeCleanHTML($item.getStringProperty("xnat:projectData/ID"))"/>
 <TABLE border=0>
 <!-- BEGIN xnat:projectData/publications/publication -->
 				<TR><TD align="left"><DIV class="edit_header3">Publications</DIV></TD></TR>
@@ -351,9 +351,9 @@ drawPublications();
     #end
   </TD>
 #end
-<TD><INPUT type="text" name="xnat:projectData/resources/resource[@xsi:type='xnat:resource'][$n]/label" value="$!item.getProperty("xnat:projectData/resources/resource[$n]/label")"/></TD>
-<TD><INPUT type="text" name="xnat:projectData/resources/resource[@xsi:type='xnat:resource'][$n]/uri" value="$!item.getProperty("xnat:projectData/resources/resource[$n]/uri")"/></TD>
-<TD><INPUT type="text" name="xnat:projectData/resources/resource[@xsi:type='xnat:resource'][$n]/description" value="$!item.getProperty("xnat:projectData/resources/resource[$n]/description")"/></TD>
+<TD><INPUT type="text" name="xnat:projectData/resources/resource[@xsi:type='xnat:resource'][$n]/label" value="#escapeCleanHTML($!item.getProperty("xnat:projectData/resources/resource[$n]/label"))"/></TD>
+<TD><INPUT type="text" name="xnat:projectData/resources/resource[@xsi:type='xnat:resource'][$n]/uri" value="#escapeCleanHTML($!item.getProperty("xnat:projectData/resources/resource[$n]/uri"))"/></TD>
+<TD><INPUT type="text" name="xnat:projectData/resources/resource[@xsi:type='xnat:resource'][$n]/description" value="#escapeCleanHTML($!item.getProperty("xnat:projectData/resources/resource[$n]/description"))"/></TD>
 </TR>
 			#set($removeCount =$removeCount + 1)
 #end

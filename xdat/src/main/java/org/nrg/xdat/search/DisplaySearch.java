@@ -690,7 +690,9 @@ public class DisplaySearch implements TableSearchI {
 
             StringBuilder orderByClause = new StringBuilder();
             for (Map.Entry<String, String> entry : inClauses.entrySet()) {
-                String values = entry.getValue();
+                // The values come from stored searches and requests as well as from addInClause, so they are put in
+                // the quoted form here, where they go into the SQL.
+                String values = SearchSqlValidator.inClauseValues(entry.getValue());
                 sb2.append(" RIGHT JOIN (SELECT * FROM stringstosortedtable(").append(values);
                 sb2.append(")) AS search").append(inCounter);
 
@@ -1253,34 +1255,7 @@ public class DisplaySearch implements TableSearchI {
     }
 
     public void addInClause(String fields, String commaDelimitedValues) {
-        commaDelimitedValues = StringUtils.replace(commaDelimitedValues, "\r\n,", ",");
-        commaDelimitedValues = StringUtils.replace(commaDelimitedValues, ",\r\n", ",");
-        commaDelimitedValues = StringUtils.replace(commaDelimitedValues, "\"", "");
-        commaDelimitedValues = StringUtils.replace(commaDelimitedValues, "'", "");
-        commaDelimitedValues = StringUtils.replace(commaDelimitedValues, "\r\n", ",");
-
-        StringBuilder sb = new StringBuilder();
-        int counter = 0;
-        for (final String s : XftStringUtils.CommaDelimitedStringToArrayList(commaDelimitedValues)) {
-            if (!s.trim().contains(" ")) {
-                if (counter++ != 0) {
-                    sb.append(",\"").append(s.trim()).append("\"");
-                } else {
-                    sb.append("\"").append(s.trim()).append("\"");
-                }
-            } else {
-                for (final String s2 : XftStringUtils.DelimitedStringToArrayList(s.trim(), " ")) {
-                    if (counter++ != 0) {
-                        sb.append(",\"").append(s2.trim()).append("\"");
-                    } else {
-                        sb.append("\"").append(s2.trim()).append("\"");
-                    }
-                }
-            }
-        }
-
-        commaDelimitedValues = "'{" + sb.toString() + "}'";
-        inClauses.put(fields, commaDelimitedValues);
+        inClauses.put(fields, SearchSqlValidator.toInClauseValues(commaDelimitedValues));
     }
 
 

@@ -11,6 +11,7 @@ package org.nrg.xdat.servlet;
 
 import lombok.extern.slf4j.Slf4j;
 import org.nrg.xdat.XDAT;
+import org.nrg.xdat.security.helpers.CrossSiteRequests;
 import org.nrg.xdat.turbine.utils.AccessLogger;
 import org.nrg.xft.security.UserI;
 import org.springframework.http.HttpStatus;
@@ -22,6 +23,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.regex.Pattern;
 
 /**
  * @author timo
@@ -65,6 +67,20 @@ public final class XDATAjaxServlet extends HttpServlet {
 
     private void doOp(final HttpServletRequest request, final HttpServletResponse response) {
         final String   className = request.getParameter("remote-class");
+        // A call that a browser sent from another site's page is refused; XNAT's own pages and programs call the
+        // handlers as before.
+        if (CrossSiteRequests.isFromAnotherSite(request)) {
+            log.warn("Refused a call to {} that a browser sent from another site's page", className);
+            AccessLogger.LogAjaxServiceAccess(getUsername(), request, FORBIDDEN);
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            return;
+        }
+        // Only a class in the packages that hold XNAT's ajax handlers is loaded.
+        if (className == null || !HANDLER_CLASS.matcher(className).matches()) {
+            log.warn("Refused a call to {}, which is not in one of the packages that hold XNAT's ajax handlers", className);
+            refuseAsBadRequest(request, response);
+            return;
+        }
         final Class<?> clazz;
         final Object   object;
         try {
@@ -72,15 +88,15 @@ public final class XDATAjaxServlet extends HttpServlet {
             object = clazz.newInstance();
         } catch (ClassNotFoundException e) {
             log.error("Couldn't find the {} class", className, e);
-            AccessLogger.LogAjaxServiceAccess(getUsername(), request, BAD_REQUEST);
+            refuseAsBadRequest(request, response);
             return;
         } catch (InstantiationException e) {
             log.error("Couldn't create an instance of the {} class (maybe no default constructor?)", className, e);
-            AccessLogger.LogAjaxServiceAccess(getUsername(), request, BAD_REQUEST);
+            refuseAsBadRequest(request, response);
             return;
         } catch (IllegalAccessException e) {
             log.error("Can't access the default constructor for the {} class", className, e);
-            AccessLogger.LogAjaxServiceAccess(getUsername(), request, BAD_REQUEST);
+            refuseAsBadRequest(request, response);
             return;
         }
 
@@ -116,14 +132,24 @@ public final class XDATAjaxServlet extends HttpServlet {
         AccessLogger.LogAjaxServiceAccess(getUsername(), request, BAD_REQUEST);
     }
 
+    private void refuseAsBadRequest(final HttpServletRequest request, final HttpServletResponse response) {
+        AccessLogger.LogAjaxServiceAccess(getUsername(), request, BAD_REQUEST);
+        response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+    }
+
     private String getUsername() {
         final UserI user = XDAT.getUserDetails();
         return user != null ? user.getUsername() : "unknown";
     }
 
+    /**
+     * A class directly in org.nrg.xdat.ajax or org.nrg.xnat.ajax, the packages that hold XNAT's ajax handlers.
+     */
+    private static final Pattern    HANDLER_CLASS              = Pattern.compile("org\\.nrg\\.(xdat|xnat)\\.ajax\\.[A-Za-z0-9_]+");
     private static final Class<?>[] CLASSES_WITH_CONFIG        = new Class[]{HttpServletRequest.class, HttpServletResponse.class, ServletConfig.class};
     private static final Class<?>[] CLASSES_WITHOUT_CONFIG     = new Class[]{HttpServletRequest.class, HttpServletResponse.class};
     private static final String     CLASS_NAMES_WITH_CONFIG    = "HttpServletRequest, HttpServletResponse, ServletConfig";
     private static final String     CLASS_NAMES_WITHOUT_CONFIG = "HttpServletRequest, HttpServletResponse";
     private static final String     BAD_REQUEST                = HttpStatus.BAD_REQUEST.toString();
+    private static final String     FORBIDDEN                  = HttpStatus.FORBIDDEN.toString();
 }

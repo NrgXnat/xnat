@@ -10,8 +10,8 @@
 				#if($workflow.isActive())
 					#set($hasActiveProcess = true)
 					<tr id="$workflow.getWorkflowId()">
-						<td valign="middle"><b>$workflow.getOnlyPipelineName():</b>
-						</td><td valign="middle">$!workflow.getStatus()</td><td valign="middle">$!workflow.getPercentagecomplete()</td>
+						<td valign="middle"><b>#escapeCleanHTML($workflow.getOnlyPipelineName()):</b>
+						</td><td valign="middle">#escapeCleanHTML($!workflow.getStatus())</td><td valign="middle">#escapeCleanHTML($!workflow.getPercentagecomplete())</td>
 						<td valign="middle">Start Time: $!workflow.getLaunchTime()</td>
 						#if($turbineUtils.isSiteAdmin($user))
 							<td valign="middle">
@@ -49,8 +49,8 @@
 				#if(!$completed.contains($workflow.getOnlyPipelineName()))
 					#set($hasErrorProcess = true)
 					<tr>
-						<td valign="middle"><b>$workflow.getOnlyPipelineName():</b>
-						</td><td valign="middle">$!workflow.getStatus()</td><td valign="middle">$!workflow.getPercentagecomplete()</td>
+						<td valign="middle"><b>#escapeCleanHTML($workflow.getOnlyPipelineName()):</b>
+						</td><td valign="middle">#escapeCleanHTML($!workflow.getStatus())</td><td valign="middle">#escapeCleanHTML($!workflow.getPercentagecomplete())</td>
 						<td valign="middle">Start Time: $!workflow.getLaunchTime()</td>
 						#if($turbineUtils.isSiteAdmin($user))
 							<td valign="middle">

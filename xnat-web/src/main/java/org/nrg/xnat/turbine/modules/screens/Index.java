@@ -22,9 +22,9 @@ import org.nrg.xdat.security.helpers.UserHelper;
 import org.nrg.xdat.security.services.UserHelperServiceI;
 import org.nrg.xdat.turbine.modules.screens.SecureScreen;
 import org.nrg.xdat.turbine.utils.TurbineUtils;
-import org.nrg.xft.db.PoolDBUtils;
 import org.nrg.xft.security.UserI;
 import org.nrg.xnat.turbine.utils.ProjectAccessRequest;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
 import java.util.Date;
 import java.util.HashMap;
@@ -56,7 +56,9 @@ public class Index extends SecureScreen {
         if (StringUtils.isBlank(user.getEmail())) {
             data.setMessage("WARNING: A valid email account is required for many features.  Please use the (edit) link at the top of the page to add a valid email address to your user account.");
         } else {
-            context.put("par_count", PoolDBUtils.ReturnStatisticQuery("SELECT COUNT(par_id)::int4 AS count FROM xs_par_table WHERE approval_date IS NULL AND LOWER(email)='" + user.getEmail().toLowerCase() + "'", "count", user.getDBName(), user.getLogin()));
+            // The address is bound. An email address can hold an apostrophe, so it is never written into the SQL.
+            context.put("par_count", XDAT.getNamedParameterJdbcTemplate().queryForObject("SELECT COUNT(par_id)::int4 AS count FROM xs_par_table WHERE approval_date IS NULL AND LOWER(email) = :email",
+                                                                                         new MapSqlParameterSource("email", user.getEmail().toLowerCase()), Integer.class));
         }
 
         final Date lastLogin = userHelper.getPreviousLogin();

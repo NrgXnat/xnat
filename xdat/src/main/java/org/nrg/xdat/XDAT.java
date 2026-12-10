@@ -842,7 +842,8 @@ public class XDAT {
 
     /**
      * This verifies that a notification and subscriber exists for the indicated site-wide event. If the notification or
-     * subscriber does <i>not</i> exist, one is created using the primary administrative user.
+     * subscriber does <i>not</i> exist, one is created using the primary administrative user. Each existing subscriber's
+     * stored email is first brought up to date with its account or the site admin email, so this can write to the database.
      * @param event    The site-wide event to be verified.
      */
     public static void verifyNotificationType(final NotificationType event) {

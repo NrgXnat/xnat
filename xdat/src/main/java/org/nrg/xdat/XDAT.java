@@ -851,9 +851,8 @@ public class XDAT {
 
         final Definition definition = getOrCreateDefinition(event);
 
-		final List<Subscription> subscriptions = getNotificationService().getSubscriptionService().getSubscriptionsForDefinition(definition);
-		if (subscriptions != null && !subscriptions.isEmpty()) {
-			// There are subscribers! Our work here is done.
+		if (!getCurrentSubscriptions(definition).isEmpty()) {
+			// There are subscribers, and their emails are current. Our work here is done.
 			return;
 		}
 
@@ -895,6 +894,7 @@ public class XDAT {
 	private static Subscriber getOrCreateSubscriber(final String adminEmail) {
 		final Subscriber subscriber = getNotificationService().getSubscriberService().getSubscriberByName(ADMIN_USERNAME_FOR_SUBSCRIPTION);
 		if (subscriber != null) {
+			updateSubscriberEmail(subscriber, adminEmail);
 			return subscriber;
 		}
 		try {
@@ -904,6 +904,69 @@ public class XDAT {
 			return null;
 		}
 	}
+
+	/**
+	 * Gets the subscriptions to a site-wide event, first bringing each subscriber's email up to date. Mail goes to the
+	 * email stored on the subscriber, which is copied from its source only when the subscriber is created, so without
+	 * this a user who changes their email keeps getting notifications at the old one.
+	 *
+	 * @param definition The definition for the site-wide event.
+	 *
+	 * @return The subscriptions to the event, or an empty list if there are none.
+	 */
+	private static List<Subscription> getCurrentSubscriptions(final Definition definition) {
+		final List<Subscription> subscriptions = getNotificationService().getSubscriptionService().getSubscriptionsForDefinition(definition);
+		if (subscriptions == null) {
+			return Collections.emptyList();
+		}
+		for (final Subscription subscription : subscriptions) {
+			final Subscriber subscriber = subscription.getSubscriber();
+			if (subscriber != null) {
+				updateSubscriberEmail(subscriber, getCurrentEmail(subscriber, subscription.getSubscriberType()));
+			}
+		}
+		return subscriptions;
+	}
+
+	/**
+	 * Gets the email a subscriber should have now: the site admin email for the default admin subscriber, or the
+	 * account's email for a user subscriber.
+	 *
+	 * @param subscriber The subscriber.
+	 * @param type       The subscription's subscriber type.
+	 *
+	 * @return The current email, or null if there's nothing to compare with, such as a non-user address or a deleted account.
+	 */
+	private static String getCurrentEmail(final Subscriber subscriber, final SubscriberType type) {
+		if (StringUtils.equals(ADMIN_USERNAME_FOR_SUBSCRIPTION, subscriber.getName())) {
+			return getSiteConfigPreferences().getAdminEmail();
+		}
+		if (type != SubscriberType.User) {
+			return null;
+		}
+		try {
+			return Users.getUser(subscriber.getName()).getEmail();
+		} catch (UserNotFoundException | UserInitException e) {
+			log.debug("Notification subscriber {} has no matching account, so its email is left as is", subscriber.getName());
+			return null;
+		}
+	}
+
+	/**
+	 * Sets the subscriber's email if it differs from the given one. A blank email is ignored.
+	 *
+	 * @param subscriber The subscriber to update.
+	 * @param email      The email the subscriber should have.
+	 */
+	private static void updateSubscriberEmail(final Subscriber subscriber, final String email) {
+		if (StringUtils.isBlank(email) || StringUtils.equals(subscriber.getEmails(), email)) {
+			return;
+		}
+		log.info("Updating the email of notification subscriber {} to match its account or the site admin email", subscriber.getName());
+		subscriber.setEmails(email);
+		getNotificationService().getSubscriberService().update(subscriber);
+	}
+
 	/**
 	 * This returns a string containing a comma-separated list of all the email addresses subscribing to the given event.
 	 * @param event    The site-wide event to find subscribers for.
@@ -922,13 +985,9 @@ public class XDAT {
 
 		final Definition definition = getOrCreateDefinition(event);
 
-		final List<Subscription> subscriptions = getNotificationService().getSubscriptionService().getSubscriptionsForDefinition(definition);
 		final Set<String> emails = new HashSet<>();
-		if (subscriptions != null && !subscriptions.isEmpty()) {
-			// There are subscribers! Return them.
-			for(final Subscription subscription : subscriptions){
-				emails.addAll(subscription.getSubscriber().getEmailList());
-			}
+		for (final Subscription subscription : getCurrentSubscriptions(definition)) {
+			emails.addAll(subscription.getSubscriber().getEmailList());
 		}
 
 		return emails;
@@ -978,8 +1037,10 @@ public class XDAT {
 		// If we made it this far, there are no subscribers to the indicated site-wide event, so create the requested subscribers
 		final List<String> newSubscriberEmailList = StringUtils.isBlank(newSubscriberEmails) ? new ArrayList<>() : Arrays.asList(newSubscriberEmails.split("\\s*,\\s*"));
 		for(String newSubscriberEmailString : newSubscriberEmailList){
-			List<? extends UserI> users = Users.getUsersByEmail(newSubscriberEmailString);
-			if(!CollectionUtils.isEmpty(users)){
+			// The guest account is never a recipient. It's created with the site admin email, so subscribing it would
+			// send a second copy of each notification to that address.
+			final List<UserI> users = Users.getUsersByEmail(newSubscriberEmailString).stream().filter(user -> !user.isGuest()).collect(Collectors.toList());
+			if(!users.isEmpty()){
 				for(UserI user : users){
 					Subscriber subscriber = getNotificationService().getSubscriberService().getSubscriberByName(user.getUsername());
 					if (subscriber == null) {
@@ -988,6 +1049,9 @@ public class XDAT {
 						} catch (DuplicateSubscriberException exception) {
 							// This shouldn't happen, since we just checked for the subscriber's existence.
 						}
+					} else {
+						// The subscriber may have been created before the user's last email change.
+						updateSubscriberEmail(subscriber, user.getEmail());
 					}
 					assert subscriber != null : "Unable to create or retrieve subscriber for user "+user.getUsername();
 

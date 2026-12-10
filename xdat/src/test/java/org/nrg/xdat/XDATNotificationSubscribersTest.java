@@ -41,6 +41,7 @@ import java.util.function.Consumer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -121,17 +122,18 @@ public class XDATNotificationSubscribersTest {
     }
 
     @Test
-    public void anAddressOnlyTheGuestAccountHasIsANonUserAddress() throws Exception {
-        final Subscriber address = subscriber(NEW_EMAIL, NEW_EMAIL);
-        when(_subscriberService.createSubscriber(NEW_EMAIL, NEW_EMAIL)).thenReturn(address);
+    public void anAddressOnlyTheGuestAccountHasStillGetsSubscribed() {
+        final Subscriber guest = subscriber("guest", NEW_EMAIL);
+        when(_subscriberService.getSubscriberByName("guest")).thenReturn(guest);
 
+        // Non-user subscribers are off, so leaving guest out here would drop the address.
         final List<UserI> matches = Collections.singletonList(user("guest", NEW_EMAIL, true));
         run(users -> {
             users.when(() -> Users.getUsersByEmail(NEW_EMAIL)).thenReturn(matches);
-            XDAT.replaceSubscriberList(NEW_EMAIL, NotificationType.NewUser, true);
+            XDAT.replaceSubscriberList(NEW_EMAIL, NotificationType.NewUser, false);
         });
 
-        verify(_notificationService).subscribe(address, SubscriberType.NonUser, _definition, _channel);
+        verify(_notificationService).subscribe(guest, SubscriberType.User, _definition, _channel);
     }
 
     @Test
@@ -197,7 +199,19 @@ public class XDATNotificationSubscribersTest {
         run(users -> XDAT.verifyNotificationType(NotificationType.NewUser));
 
         assertThat(adminUser.getEmails()).isEqualTo(SITE_ADMIN);
+        verify(_subscriberService).update(adminUser);
         verify(_notificationService).subscribe(adminUser, SubscriberType.User, _definition, _channel);
+    }
+
+    @Test
+    public void aFailedEmailUpdateDoesNotStopTheSend() {
+        final Subscriber adminUser = subscriber(XDAT.ADMIN_USERNAME_FOR_SUBSCRIPTION, OLD_EMAIL);
+        subscribed(subscription(adminUser, SubscriberType.User));
+        doThrow(new IllegalStateException("database unavailable")).when(_subscriberService).update(adminUser);
+
+        run(users -> XDAT.verifyNotificationType(NotificationType.NewUser));
+
+        verify(_subscriberService).update(adminUser);
     }
 
     /**

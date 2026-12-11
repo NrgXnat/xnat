@@ -44,7 +44,8 @@ import static org.nrg.xnat.eventservice.entities.TimedEventStatusEntity.Status.S
  * Adding statuses to a subscription delivery, against the Testcontainers Postgres that {@link EventServiceTestConfig}
  * uses. A delivery's action inputs are a {@code @Lob}, which PostgreSQL stores as a large object, so an UPDATE that
  * writes the column creates a new large object and leaves the old one unreferenced. The test is deliberately not
- * transactional: each status is saved in its own transaction, as when the Event Service processes an event.
+ * transactional, so each service call is its own transaction, as when the Event Service processes an event: create()
+ * saves the delivery and its first two statuses together, and each later status is saved on its own.
  */
 @RunWith(SpringJUnit4ClassRunner.class)
 @ContextConfiguration(classes = EventServiceTestConfig.class)

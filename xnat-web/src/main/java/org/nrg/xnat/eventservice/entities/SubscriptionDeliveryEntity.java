@@ -1,6 +1,7 @@
 package org.nrg.xnat.eventservice.entities;
 
 import org.apache.commons.lang3.StringUtils;
+import org.hibernate.annotations.DynamicUpdate;
 import org.nrg.framework.orm.hibernate.AbstractHibernateEntity;
 
 import javax.persistence.CascadeType;
@@ -22,7 +23,10 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.UUID;
 
+// An UPDATE writes only the columns that changed. actionInputs is a @Lob, which PostgreSQL stores as a large object, so
+// writing it with every status update created a new large object each time and left the previous one unreferenced.
 @Entity
+@DynamicUpdate
 public class SubscriptionDeliveryEntity extends AbstractHibernateEntity {
 
     @Serial

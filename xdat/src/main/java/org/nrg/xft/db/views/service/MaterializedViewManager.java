@@ -15,6 +15,7 @@ import org.nrg.xdat.XDAT;
 import org.nrg.xft.XFTTable;
 import org.nrg.xft.db.MaterializedViewI;
 import org.nrg.xft.db.PoolDBUtils;
+import org.nrg.xft.search.SQLClause;
 import org.nrg.xft.security.UserI;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.BadSqlGrammarException;
@@ -22,6 +23,7 @@ import org.springframework.jdbc.core.namedparam.EmptySqlParameterSource;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -50,9 +52,28 @@ public class MaterializedViewManager {
     public static final String QUERY_GET_RECENT_VIEWS          = "SELECT table_name FROM " + QUALIFIED_MATERIALIZED_VIEWS + " WHERE last_access + INTERVAL '1 hour' < now()";
     public static final String QUERY_DROP_TABLE                = "DROP TABLE " + PoolDBUtils.search_schema_name + ".%s";
     public static final String QUERY_DELETE_MATERIALIZED_VIEW  = "DELETE FROM " + QUALIFIED_MATERIALIZED_VIEWS + " WHERE table_name = :" + PARAM_TABLE_NAME;
+    /**
+     * @deprecated The queries XNAT runs now bind their values: use {@link #QUERY_GET_USER_VIEWS_BOUND} with
+     *     {@link org.nrg.xft.XFTTable#ExecutePS}. This is the text as earlier releases wrote it, kept so that code
+     *     built against them still compiles. Filling it in with {@code String.format} writes the values into the
+     *     statement, which is what the bound queries replace.
+     */
+    @Deprecated
     public static final String QUERY_GET_USER_VIEWS            = "SELECT * FROM " + QUALIFIED_MATERIALIZED_VIEWS + " WHERE username = '%s'";
+    /**
+     * @deprecated Use {@link #QUERY_GET_USER_VIEWS_BY_ID_BOUND}; see {@link #QUERY_GET_USER_VIEWS}.
+     */
+    @Deprecated
     public static final String QUERY_GET_USER_VIEWS_BY_ID      = "SELECT * FROM " + QUALIFIED_MATERIALIZED_VIEWS + " WHERE search_id = '%s' AND username='%s' ORDER BY last_access DESC";
+    /**
+     * @deprecated Use {@link #QUERY_GET_MATERIALIZED_VIEW_BOUND}; see {@link #QUERY_GET_USER_VIEWS}.
+     */
+    @Deprecated
     public static final String QUERY_GET_MATERIALIZED_VIEW     = "SELECT * FROM " + QUALIFIED_MATERIALIZED_VIEWS + " WHERE table_name = '%s' ORDER BY last_access DESC";
+
+    public static final String QUERY_GET_USER_VIEWS_BOUND       = "SELECT * FROM " + QUALIFIED_MATERIALIZED_VIEWS + " WHERE username = ?";
+    public static final String QUERY_GET_USER_VIEWS_BY_ID_BOUND = "SELECT * FROM " + QUALIFIED_MATERIALIZED_VIEWS + " WHERE search_id = ? AND username = ? ORDER BY last_access DESC";
+    public static final String QUERY_GET_MATERIALIZED_VIEW_BOUND = "SELECT * FROM " + QUALIFIED_MATERIALIZED_VIEWS + " WHERE table_name = ? ORDER BY last_access DESC";
     public static final String QUERY_INSERT_MATERIALIZED_VIEW  = "INSERT INTO " + QUALIFIED_MATERIALIZED_VIEWS + " (table_name, created, last_access, username, search_id, tag, search_sql, search_xml) VALUES " +
                                                                  "    (:" + PARAM_TABLE_NAME + ", now(), now(), :" + PARAM_USERNAME + ", :" + PARAM_SEARCH_ID + ", :" + PARAM_TAG + ", :" + PARAM_SEARCH_SQL + ", :" + PARAM_SEARCH_XML + ")";
 
@@ -114,7 +135,7 @@ public class MaterializedViewManager {
 
     public List<MaterializedViewI> getViewsByUser(final UserI user, final MaterializedViewServiceI service) throws Exception {
         final List<MaterializedViewI> views = new ArrayList<>();
-        final XFTTable                table = XFTTable.Execute(QUERY_GET_USER_VIEWS.formatted(user.getUsername()), PoolDBUtils.getDefaultDBName(), user.getUsername());
+        final XFTTable                table = XFTTable.ExecutePS(QUERY_GET_USER_VIEWS_BOUND, text(user.getUsername()));
         if (table.size() > 0) {
             while (table.hasMoreRows()) {
                 views.add(service.populateView(table.nextRowHash(), user));
@@ -125,13 +146,18 @@ public class MaterializedViewManager {
     }
 
     public MaterializedViewI getViewBySearchID(final String searchId, final UserI user, final MaterializedViewServiceI service) throws Exception {
-        final XFTTable table = XFTTable.Execute(QUERY_GET_USER_VIEWS_BY_ID.formatted(searchId, user.getUsername()), PoolDBUtils.getDefaultDBName(), user.getUsername());
+        // The search ID comes from the search document in the request. It is bound, like the other values here.
+        final XFTTable table = XFTTable.ExecutePS(QUERY_GET_USER_VIEWS_BY_ID_BOUND, text(searchId), text(user.getUsername()));
         return table.size() > 0 ? service.populateView(table.nextRowHash(), user) : null;
     }
 
     public MaterializedViewI getViewByTablename(final String tablename, UserI user, MaterializedViewServiceI service) throws Exception {
-        final XFTTable table = XFTTable.Execute(QUERY_GET_MATERIALIZED_VIEW.formatted(tablename), PoolDBUtils.getDefaultDBName(), user.getUsername());
+        final XFTTable table = XFTTable.ExecutePS(QUERY_GET_MATERIALIZED_VIEW_BOUND, text(tablename));
         return table.size() > 0 ? service.populateView(table.nextRowHash(), user) : null;
+    }
+
+    private static SQLClause.ParamValue text(final String value) {
+        return new SQLClause.ParamValue(value, Types.VARCHAR);
     }
 
     public void delete(final MaterializedViewI view) {

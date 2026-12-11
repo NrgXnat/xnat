@@ -105,9 +105,9 @@ XNAT.app.scans={};
           tempScan.setProperty("series_description", '#escapeAll($!turbineUtils.unescapeParam("$!scan.getSeriesDescription()"))');
 
           #if ($om.getId())
-          tempScan.stats = '$!scan.getFormattedReadableFileStats($user)';
+          tempScan.stats = '$!turbineUtils.escapeMarkupForJsString($scan.getFormattedReadableFileStats($user))';
           #else
-          tempScan.stats = '<div id="scan${scanId}Actions" data-scan-id="${scanId}" class="scanActions"></div>';
+          tempScan.stats = '<div id="scan$!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHtmlText("$!scanId"))Actions" data-scan-id="$!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHtmlText("$!scanId"))" class="scanActions"></div>';
           #end
 
 
@@ -117,7 +117,7 @@ XNAT.app.scans={};
           tempScan.contrasts=[];
           #foreach($contrast in $scan.getContrasts_contrastbolusv2())
             contrast = {};
-            contrast.agent="$contrast.getAgent()";
+            contrast.agent="$!turbineUtils.escapeJsString($contrast.getAgent())";
             tempScan.contrasts.push(contrast);
           #end
 

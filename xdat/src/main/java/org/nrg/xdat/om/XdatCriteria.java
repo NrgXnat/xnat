@@ -20,6 +20,7 @@ import org.nrg.xdat.search.ElementCriteria;
 import org.nrg.xft.ItemI;
 import org.nrg.xft.exception.FieldNotFoundException;
 import org.nrg.xft.search.SQLClause;
+import org.nrg.xft.search.SearchSqlValidator;
 import org.nrg.xft.search.SearchCriteria;
 import org.nrg.xft.security.UserI;
 import org.nrg.xft.utils.XftStringUtils;
@@ -102,6 +103,15 @@ public class XdatCriteria extends BaseXdatCriteria {
         		value = " NULL";
         	}
         }
+        if (overrideValueFormatting) {
+            // A value marked to go into the SQL as written keeps that only for a null test, the one kind XNAT stores
+            // this way. A number or a simple quoted string is used as an ordinary value. Anything else is refused.
+            final String plainValue = SearchSqlValidator.plainValueOfUnformattedCriterion(comparison_type, value);
+            if (plainValue != null) {
+                value = plainValue;
+                overrideValueFormatting = Boolean.FALSE;
+            }
+        }
         final String schema_field = getSchemaField();
         
 		//the ordering here was questionable.  What we really need is different type of Criteria objects ElementCriteria vs DisplayCriteria.
@@ -166,6 +176,15 @@ public class XdatCriteria extends BaseXdatCriteria {
         		comparison_type=" IS ";
         		value = " NULL";
         	}
+        }
+        if (overrideValueFormatting) {
+            // A value marked to go into the SQL as written keeps that only for a null test, the one kind XNAT stores
+            // this way. A number or a simple quoted string is used as an ordinary value. Anything else is refused.
+            final String plainValue = SearchSqlValidator.plainValueOfUnformattedCriterion(comparison_type, value);
+            if (plainValue != null) {
+                value = plainValue;
+                overrideValueFormatting = Boolean.FALSE;
+            }
         }
         final String schema_field = getSchemaField();
         

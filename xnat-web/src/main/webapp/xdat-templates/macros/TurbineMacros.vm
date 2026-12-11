@@ -82,6 +82,9 @@
   <input type="hidden" name="project" value="$project"/>
 #end
 
+## The form macros below write a stored value into a field's value attribute, or into a text area. The value goes
+## through #escapeCleanHTML, so it is escaped for the place it is written into, and a value saved from a form still
+## shows as it was typed.
 #macro (xdatTextBox $name $item $defaultValue $vr)
 <!-- macro: xdatTextBox -->
   #if ($vr)
@@ -91,10 +94,10 @@
   #end
   #if ($item.getProperty($name))
     #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$name" type="hidden" name="$name" value="$item.getProperty($name)"/>
+    <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
       #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
     #else
-    <input id="$name" type="text" name="$name" value="$item.getProperty($name)"/>
+    <input id="$name" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #end
   #else
   <input id="$name" type="text" name="$name" value="$defaultValue"/>
@@ -109,10 +112,10 @@
   #end
   #if ($item.getProperty($name))
     #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$id" type="hidden" name="$name" value="$item.getProperty($name)"/>
+    <input id="$id" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
       #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
     #else
-    <input id="$id" type="text" name="$name" value="$item.getProperty($name)"/>
+    <input id="$id" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #end
   #else
   <input id="$id" type="text" name="$name" value="$defaultValue"/>
@@ -139,10 +142,10 @@
   #end
   #if ($item.getProperty($name))
     #if($item.isPKField($name) && (!$vr.getField($name)))
-      <input id="$name" type="hidden" name="$name" value="$item.getStringProperty($name)" #if($!onChange != "") onchange="$!{onChange}(this)" #end/>
+      <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getStringProperty($name))" #if($!onChange != "") onchange="$!{onChange}(this)" #end/>
       #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
     #else
-      <input id="$name" class="$!classes" type="text" name="$name" value="$item.getStringProperty($name)" #if($!onChange != "") onchange="$!{onChange}(this)" #end/>
+      <input id="$name" class="$!classes" type="text" name="$name" value="#escapeCleanHTML($item.getStringProperty($name))" #if($!onChange != "") onchange="$!{onChange}(this)" #end/>
     #end
   #else
     <input id="$name" class="$!classes" type="text" name="$name" value="$defaultValue" #if($!onChange != "") onchange="$!{onChange}(this)" #end/>
@@ -158,10 +161,10 @@
   #end
   #if ($item.getProperty($name))
     #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$name" type="hidden" name="$name" value="$item.getStringProperty($name)"/>
+    <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getStringProperty($name))"/>
       #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
     #else
-    <input id="$name" type="text" name="$name" size="$size" value="$item.getStringProperty($name)"/>
+    <input id="$name" type="text" name="$name" size="$size" value="#escapeCleanHTML($item.getStringProperty($name))"/>
     #end
   #else
   <input id="$name" type="text" name="$name" size="$size" value="$defaultValue"/>
@@ -176,10 +179,10 @@
 #end
   #if ($item.getProperty($name))
     #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$name" type="hidden" name="$name" value="$item.getStringProperty($name)"/>
-    $item.getProperty($name)
+    <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getStringProperty($name))"/>
+    #escapeCleanHTML($item.getProperty($name))
     #else
-    <input id="$name" type="text" class="$!classes" name="$name" size="$size" value="$item.getStringProperty($name)"/>
+    <input id="$name" type="text" class="$!classes" name="$name" size="$size" value="#escapeCleanHTML($item.getStringProperty($name))"/>
     #end
   #else
   <input id="$name" type="text" class="$!classes" name="$name" size="$size" value="$defaultValue"/>
@@ -194,14 +197,14 @@
     #end
   #end
   #if ($item.getProperty($name))
-  <textarea rows="$rows" cols="$cols" id="$name" name="$name">$item.getStringProperty($name)</textarea>
+  <textarea rows="$rows" cols="$cols" id="$name" name="$name">#escapeCleanHTML($item.getStringProperty($name))</textarea>
   #else
   <textarea rows="$rows" cols="$cols" id="$name" name="$name">$defaultValue</textarea>
   #end
 #end
 
 #macro (xdatPKDisplay $name $item)
-  <input id="$name" type="hidden" name="$name" value="$item.getStringProperty($name)"/>
+  <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getStringProperty($name))"/>
   #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
 #end
 
@@ -216,7 +219,7 @@
 #macro (xdatHiddenBox $name $item $defaultValue)
   <!-- macro: xdatHiddenBox -->
   #if ($item.getProperty($name))
-  <input id="$name" type="hidden" name="$name" value="$item.getProperty($name)"/>
+  <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
   #else
   <input id="$name" type="hidden" name="$name" value="$defaultValue"/>
   #end
@@ -316,11 +319,11 @@
   #end
 #end
   #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$name" type="hidden" name="$name" value="$item.getProperty($name)"/>
+    <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
   #else
     #if ($possibleValues.size()==0)
-      <input id="$name" type="text" name="$name" value="$item.getProperty($name)"/>
+      <input id="$name" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #else
       #foreach ($pValue in $possibleValues)
       <input type="radio" name="$name" value="$pValue" #if($pValue.equals($item.getProperty($name))) checked #end />&nbsp;$pValue
@@ -337,7 +340,7 @@
     #end
  #end
   #if($item.isPKField($name) && (!$vr.getField($name)))
-      <input id="$name" type="hidden" name="$name" value="$item.getProperty($name)"/>
+      <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
       #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
   #else
       <select id="$name" name="$name"></select>
@@ -359,12 +362,12 @@
   #end
 #end
   #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$name" type="hidden" name="$name" value="$item.getProperty($name)"/>
+    <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
   #else
   #if($possibleValues)
     #if ($possibleValues.size()==0)
-      <input id="$name" type="text" name="$name" value="$item.getProperty($name)"/>
+      <input id="$name" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #else
     <table align="left" cellpadding="0" cellspacing="0"><tr><td align="left" style="padding-left:0px;">
       <select id="SEL_$name" name="SEL_$name" onchange="setSelectValue(this);">
@@ -375,7 +378,7 @@
         <option value="">CUSTOM</option>
       </select>			</td><td align="left"><div id="IND_$name"><a id="A_$name" onclick="showText(this);">Other</a></div>
       </td><td>
-<div id="TEXT_$name" style="display:none"> Enter: <input id="$name" type="text" name="$name" value="$!item.getProperty($name)"/></div>
+<div id="TEXT_$name" style="display:none"> Enter: <input id="$name" type="text" name="$name" value="#escapeCleanHTML($!item.getProperty($name))"/></div>
 </td></tr></table>
   <script type="text/javascript">
   function setSelectValue(SELECTbox){
@@ -403,7 +406,7 @@
   </script>
     #end
     #else
-      <input id="$name" type="text" name="$name" value="$item.getProperty($name)"/>
+      <input id="$name" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #end
   #end
 #end
@@ -416,12 +419,12 @@
   #end
 #end
   #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$name" type="hidden" name="$name" value="$!item.getProperty($name)"/>
+    <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($!item.getProperty($name))"/>
     #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
   #else
   #if($possibleValues)
     #if ($possibleValues.size()==0)
-      <input id="$name" type="text" name="$name" value="$!item.getProperty($name)"/>
+      <input id="$name" type="text" name="$name" value="#escapeCleanHTML($!item.getProperty($name))"/>
     #else
     <table cellpadding="0" cellspacing="0" align="left"><tr><td align="left">
       <select id="SEL_$name" name="SEL_$name" ONCHANGE="setSelectValue(this);">
@@ -432,7 +435,7 @@
         <option value="">CUSTOM</option>
       </select>			</td><td align="left"><div id="IND_$name"><a id="A_$name" onclick="showText(this);">Other</a></div>
       </td><td>
-<div id="TEXT_$name" style="display:none"> Enter: <input id="$name" type="text" name="$name" value="$!item.getProperty($name)"/></div>
+<div id="TEXT_$name" style="display:none"> Enter: <input id="$name" type="text" name="$name" value="#escapeCleanHTML($!item.getProperty($name))"/></div>
 </td></tr></table>
   <script type="text/javascript">
   function setSelectValue(SELECTbox){
@@ -460,7 +463,7 @@
   </script>
     #end
     #else
-      <input id="$name" type="text" name="$name" value="$!item.getProperty($name)"/>
+      <input id="$name" type="text" name="$name" value="#escapeCleanHTML($!item.getProperty($name))"/>
     #end
   #end
 #end
@@ -476,11 +479,11 @@
   #end
 #end
   #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$id" type="hidden" name="$name" value="$item.getProperty($name)"/>
+    <input id="$id" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
   #else
     #if ($possibleValues.size()==0)
-      <input id="$id" type="text" name="$name" value="$item.getProperty($name)"/>
+      <input id="$id" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #else
       <select id="$id" name="$name">
         <option value="">(SELECT)</option>
@@ -499,11 +502,11 @@
   #end
 #end
   #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$name" type="hidden" name="$name" value="$item.getProperty($name)"/>
+    <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
   #else
     #if ($possibleValues.size()==0)
-      <input id="$name" type="text" name="$name" value="$item.getProperty($name)"/>
+      <input id="$name" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #else
       <select id="$name" name="$name">
         #foreach ($pValue in $possibleValues)
@@ -521,11 +524,11 @@
   #end
 #end
   #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$name" type="hidden" name="$name" value="$item.getProperty($name)"/>
+    <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
   #else
     #if ($possibleValues.size()==0)
-      <input id="$name" type="text" name="$name" value="$item.getProperty($name)"/>
+      <input id="$name" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #else
       <select id="$name" name="$name">
         <option value="">$!lbl</option>
@@ -545,11 +548,11 @@
   #end
 #end
   #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$name" type="hidden" name="$name" value="$item.getProperty($name)"/>
+    <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
   #else
     #if ($possibleValues.size()==0)
-      <input id="$name" type="text" name="$name" value="$item.getProperty($name)"/>
+      <input id="$name" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #else
       <select id="$name" name="$name">
         <option value="">$!lbl</option>
@@ -572,11 +575,11 @@
   #end
 #end
   #if($item.isPKField($name) && (!$vr.getField($name)))
-    <input id="$name" type="hidden" name="$name" value="$item.getProperty($name)"/>
+    <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #escapeHTML($!turbineUtils.unescapeParam("$item.getStringProperty($name)"))
   #else
     #if ($possibleValues.size()==0)
-      <input id="$name" type="text" name="$name" value="$item.getProperty($name)"/>
+      <input id="$name" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
     #else
       <select id="$name" name="$name">
         <option value="">(SELECT)</option>
@@ -1846,7 +1849,7 @@ then adds any subsequent strings to a block of text to use as a pop-over.
         </span>
     #else
         <span class="tip_text">
-            $!tipText.get(0) ## This displays the first item in the list as the main text.
+            #escapeCleanHTML($!tipText.get(0)) ## This displays the first item in the list as the main text.
         <span style="top:20px;white-space:nowrap;left:-10px;width:auto;" class="tip shadowed">
             #set($current = 1)
             #set($size = $tipText.size())
@@ -1856,7 +1859,7 @@ then adds any subsequent strings to a block of text to use as a pop-over.
                     #if($current == $size)
                         #set($delimiter = "")
                     #end
-                    $text$delimiter
+                    #escapeCleanHTML($text)$delimiter
                 #end
                 #set($current = $current + 1)
             #end
@@ -2088,12 +2091,12 @@ then adds any subsequent strings to a block of text to use as a pop-over.
         #end
     #end
     #if($item.isPKField($name) && (!$vr.getField($name)))
-        <input id="$name" type="hidden" name="$name" value="$item.getProperty($name)"/>
-        $item.getProperty($name)
+        <input id="$name" type="hidden" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
+        #escapeCleanHTML($item.getProperty($name))
     #else
         #if($possibleValues)
             #if ($possibleValues.size()==0)
-                <input id="$name" type="text" name="$name" value="$item.getProperty($name)"/>
+                <input id="$name" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
             #else
                 <SELECT id="$name" name="$name">
                 <OPTION VALUE="">(SELECT)</OPTION>
@@ -2103,7 +2106,7 @@ then adds any subsequent strings to a block of text to use as a pop-over.
                 </SELECT>
             #end
         #else
-            <input id="$name" type="text" name="$name" value="$item.getProperty($name)"/>
+            <input id="$name" type="text" name="$name" value="#escapeCleanHTML($item.getProperty($name))"/>
         #end
     #end
 #end

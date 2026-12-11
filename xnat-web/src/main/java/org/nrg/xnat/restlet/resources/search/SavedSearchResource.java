@@ -12,6 +12,7 @@ package org.nrg.xnat.restlet.resources.search;
 import com.noelios.restlet.ext.servlet.ServletCall;
 import org.nrg.xdat.XDAT;
 import org.nrg.xdat.display.DisplayManager;
+import org.nrg.xdat.exceptions.InvalidSearchException;
 import org.nrg.xdat.om.*;
 import org.nrg.xdat.presentation.CSVPresenter;
 import org.nrg.xdat.search.CriteriaCollection;
@@ -227,6 +228,11 @@ public class SavedSearchResource extends ItemResource {
                     tableParams.put("totalRecords", table.getNumRows());
 
                     return this.representTable(table, mt, tableParams, cp);
+                } catch (InvalidSearchException e) {
+                    // The search rules refuse a join, an operator or a value of this stored search. An error goes out
+                    // with no entity, so the status and its message are sent as the error page.
+                    this.getResponse().setStatus(Status.CLIENT_ERROR_UNPROCESSABLE_ENTITY, e.getMessage());
+                    return null;
                 } catch (Exception e) {
                     logger.error("", e);
                     this.getResponse().setStatus(Status.SERVER_ERROR_INTERNAL);

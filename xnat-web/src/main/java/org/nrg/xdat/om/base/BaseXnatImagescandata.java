@@ -36,6 +36,7 @@ import org.nrg.xft.event.EventMetaI;
 import org.nrg.xft.event.persist.PersistentWorkflowI;
 import org.nrg.xft.event.persist.PersistentWorkflowUtils;
 import org.nrg.xft.search.CriteriaCollection;
+import org.nrg.xdat.turbine.utils.TurbineUtils;
 import org.nrg.xft.security.UserI;
 import org.nrg.xft.utils.FileUtils;
 import org.nrg.xft.utils.SaveItemHelper;
@@ -628,7 +629,7 @@ public class BaseXnatImagescandata extends AutoXnatImagescandata {
             if(stats == null || stats.size() == 0 || stats.getFirst() == null || stats.getFirst().equals("") || stats.getFirst().equals("0 B in 0 files")) {
                 return getEmptyResourceCount(user);
             } else if (stats.size() == 1) {
-                return stats.getFirst();
+                return TurbineUtils.escapeHtmlText(stats.getFirst());
             } else {
                 return getListAsTipText(stats);
            }
@@ -648,9 +649,11 @@ public class BaseXnatImagescandata extends AutoXnatImagescandata {
         if (list == null || list.size() == 0 || list.getFirst() == null || list.getFirst().trim().equals("")) {
             return "<span class=\"tip_text\">No items found.<span style=\"top:20px;white-space:nowrap;left:-10;width:auto;\" class=\"tip shadowed\">No items were found: Check your data to be sure you specified a valid system object.</span></span>";
         }
-        StringBuilder buffer = new StringBuilder("<span class=\"tip_text\">").append(list.getFirst()).append("<span style=\"top:20px;white-space:nowrap;left:-10;width:auto;\" class=\"tip shadowed\">");
+        // Each line is text: a resource label and its counts. A label is whatever its creator typed, so every line is
+        // escaped.
+        StringBuilder buffer = new StringBuilder("<span class=\"tip_text\">").append(TurbineUtils.escapeHtmlText(list.getFirst())).append("<span style=\"top:20px;white-space:nowrap;left:-10;width:auto;\" class=\"tip shadowed\">");
         for (int index = 1; index < list.size(); index++) {
-            buffer.append(list.get(index));
+            buffer.append(TurbineUtils.escapeHtmlText(list.get(index)));
             if (index < list.size() - 1) {
                 buffer.append("<br/>");
             }

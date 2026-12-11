@@ -1646,6 +1646,12 @@ public abstract class SecureResource extends Resource {
     }
 
     protected void shareExperimentToProject(final UserI user, final XnatProjectdata newProject, final XnatExperimentdata experiment, final XnatExperimentdataShare shared, final String newLabel, boolean shareAllScans) throws Exception {
+        // The share's own save checks the label too, but a session's scans are shared before it, so a label that
+        // would be refused is refused here, before anything is shared.
+        if (StringUtils.isNotBlank(newLabel)) {
+            BaseXnatExperimentdata.checkShareLabel(newLabel);
+        }
+
         final String newProjectId = newProject.getId();
 
         shared.setProject(newProjectId);

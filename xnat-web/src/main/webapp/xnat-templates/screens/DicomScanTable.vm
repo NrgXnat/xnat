@@ -76,10 +76,10 @@ div.content-wrapper {
         <tbody class="mono">
             #foreach($row in $table.toArrayListOfLists())
             <tr>
-                <td class="tag">$!row.get(0)</td>
-                <td class="tag">$!row.get(2)</td>
-                <td class="desc">$!row.get(4)</td>
-                <td class="value">$!row.get(3)</td>
+                <td class="tag">$!turbineUtils.escapeHtmlText("$!row.get(0)")</td>
+                <td class="tag">$!turbineUtils.escapeHtmlText("$!row.get(2)")</td>
+                <td class="desc">$!turbineUtils.escapeHtmlText("$!row.get(4)")</td>
+                <td class="value">$!turbineUtils.escapeHtmlText("$!row.get(3)")</td>
             </tr>
             #end</tbody>
     </table>

@@ -264,7 +264,8 @@ function EmailPopupForm(_search,_div){
 	}
 
 	this.emailFailure=function(o){
-		this.emailPopupDialog.emailMsgTab.innerHTML="<DIV style='color:red'>Error. Failed to send email.</DIV>";
+		// A refused message comes back with the reason; anything else gets the general error.
+		this.emailMsgTab.innerHTML=((o.status==400 || o.status==403) && o.responseText) ? o.responseText : "<DIV style='color:red'>Error. Failed to send email.</DIV>";
 	};
 
 	this.completeEmail=function(o){

@@ -1,5 +1,6 @@
 <%@ page contentType="text/html" pageEncoding="UTF-8" trimDirectiveWhitespaces="true" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <%@ taglib prefix="pg" tagdir="/WEB-INF/tags/page" %>
 
 <%--
@@ -16,7 +17,8 @@
 
         <c:set var="incl" value="content.jsp"/>
 
-        <c:if test="${not empty param.view}">
+        <%-- The view names a folder under /page/. Anything that could lead out of it is ignored. --%>
+        <c:if test="${not empty param.view && !fn:contains(param.view, '..') && !fn:contains(param.view, ':') && !fn:contains(param.view, '%') && !fn:contains(param.view, '\\\\')}">
             <c:set var="incl" value="/page/${param.view}/content.jsp"/>
         </c:if>
 

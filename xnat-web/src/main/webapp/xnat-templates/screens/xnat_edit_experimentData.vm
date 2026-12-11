@@ -1,5 +1,5 @@
 	#parse("/screens/LoadProjectsJS.vm")
-	<input type="hidden" name="$!item.getXSIType()/ID" id="$!item.getXSIType()/ID" value="$!item.getProperty("ID")"/>
+	<input type="hidden" name="$!item.getXSIType()/ID" id="$!item.getXSIType()/ID" value="#escapeCleanHTML($!item.getProperty("ID"))"/>
 	<hr>
 		   			#parse("screens/ProjectSelector.vm")
 <HR>

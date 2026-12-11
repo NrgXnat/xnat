@@ -968,10 +968,13 @@ public class XDAT {
 			return;
 		}
 		log.info("Updating the email of notification subscriber {} to match its account or the site admin email", subscriber.getName());
+		final String previous = subscriber.getEmails();
 		subscriber.setEmails(email);
 		try {
 			getNotificationService().getSubscriberService().update(subscriber);
 		} catch (RuntimeException e) {
+			// Put the stored email back, so the subscriber lists and the admin copy check see the address mail goes to.
+			subscriber.setEmails(previous);
 			log.warn("Couldn't update the email of notification subscriber {}", subscriber.getName(), e);
 		}
 	}

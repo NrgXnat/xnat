@@ -212,6 +212,7 @@ public class XDATNotificationSubscribersTest {
         run(users -> XDAT.verifyNotificationType(NotificationType.NewUser));
 
         verify(_subscriberService).update(adminUser);
+        assertThat(adminUser.getEmails()).isEqualTo(OLD_EMAIL);
     }
 
     /**

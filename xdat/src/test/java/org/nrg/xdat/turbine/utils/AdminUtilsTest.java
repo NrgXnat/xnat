@@ -30,11 +30,13 @@ import static org.mockito.Mockito.when;
 
 /**
  * Tests the recipient resolution for the "Copy Administrator On Notifications" setting: when enabled, the copy
- * must go to the email address of the primary admin user ({@link Users#getAdminUser()}), not the site admin email.
+ * must go to the email address of the primary admin user (the account named by the primaryAdminUsername
+ * preference, loaded each time), not the site admin email.
  */
 public class AdminUtilsTest {
     private static final String SITE_ADMIN_EMAIL    = "siteadmin@example.test";
     private static final String PRIMARY_ADMIN_EMAIL = "primaryadmin@example.test";
+    private static final String PRIMARY_ADMIN_NAME  = "admin";
 
     @Test
     public void sendsNothingWhenCopyAdminDisabled() {
@@ -66,8 +68,19 @@ public class AdminUtilsTest {
     }
 
     @Test
-    public void fallsBackToSiteAdminEmailWhenPrimaryAdminUnavailable() {
-        assertEquals(SITE_ADMIN_EMAIL, resolveRecipient(true, () -> null, PRIMARY_ADMIN_EMAIL));
+    public void skipsCopyWhenPrimaryAdminChangedEmailAndIsSubscribedAtTheNewOne() {
+        // XnatUserProvider keeps the account it loaded first, with the email the primary admin had then. The copy
+        // check must use the current email, or the old address gets a copy of every notification.
+        final UserI loadedAtStartup = primaryAdmin("old" + PRIMARY_ADMIN_EMAIL).get();
+        assertNull(resolveRecipient(true, PRIMARY_ADMIN_NAME, primaryAdmin(PRIMARY_ADMIN_EMAIL), loadedAtStartup, PRIMARY_ADMIN_EMAIL));
+    }
+
+    @Test
+    public void fallsBackToSiteAdminEmailWhenNoPrimaryAdminUsernameIsSet() {
+        // Users.getUser returns the guest account for a blank name, so it mustn't be asked.
+        assertEquals(SITE_ADMIN_EMAIL, resolveRecipient(true, " ", () -> {
+            throw new AssertionError("loaded an account for a blank username");
+        }, null, PRIMARY_ADMIN_EMAIL));
     }
 
     @Test
@@ -77,7 +90,7 @@ public class AdminUtilsTest {
 
     @Test
     public void skipsFallbackWhenSiteAdminEmailAlreadySubscribed() {
-        assertNull(resolveRecipient(true, () -> null, SITE_ADMIN_EMAIL));
+        assertNull(resolveRecipient(true, null, () -> null, null, SITE_ADMIN_EMAIL));
     }
 
     @Test
@@ -96,17 +109,28 @@ public class AdminUtilsTest {
     }
 
     private static String resolveRecipient(final boolean copyEnabled, final Supplier<UserI> primaryAdmin, final String... subscribers) {
+        return resolveRecipient(copyEnabled, PRIMARY_ADMIN_NAME, primaryAdmin, null, subscribers);
+    }
+
+    /**
+     * @param primaryAdminName The primaryAdminUsername preference.
+     * @param primaryAdmin     What {@link Users#getUser(String)} returns for that name.
+     * @param providerCopy     What {@link Users#getAdminUser()} returns: the account XnatUserProvider loaded first.
+     */
+    private static String resolveRecipient(final boolean copyEnabled, final String primaryAdminName, final Supplier<UserI> primaryAdmin, final UserI providerCopy, final String... subscribers) {
         try (final MockedStatic<XDAT> xdat = mockStatic(XDAT.class);
              final MockedStatic<Users> users = mockStatic(Users.class)) {
             final NotificationsPreferences notifications = mock(NotificationsPreferences.class);
             when(notifications.getCopyAdminOnNotifications()).thenReturn(copyEnabled);
             final SiteConfigPreferences siteConfig = mock(SiteConfigPreferences.class);
             when(siteConfig.getAdminEmail()).thenReturn(SITE_ADMIN_EMAIL);
+            when(siteConfig.getPrimaryAdminUsername()).thenReturn(primaryAdminName);
 
             xdat.when(XDAT::getNotificationsPreferences).thenReturn(notifications);
             xdat.when(XDAT::getSiteConfigPreferences).thenReturn(siteConfig);
             xdat.when(() -> XDAT.getSubscriberEmails(NotificationType.Error)).thenReturn(new HashSet<>(Arrays.asList(subscribers)));
-            users.when(Users::getAdminUser).thenAnswer(invocation -> primaryAdmin.get());
+            users.when(() -> Users.getUser(primaryAdminName)).thenAnswer(invocation -> primaryAdmin.get());
+            users.when(Users::getAdminUser).thenReturn(providerCopy);
 
             return AdminUtils.getAdminNotificationCopyRecipient(NotificationType.Error);
         }

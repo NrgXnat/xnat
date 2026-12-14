@@ -4372,14 +4372,20 @@ public class XFTItem extends GenericItemObject implements ItemI,Cloneable, Seria
     /**
      * The formats a date/time stored as text in a string or LONGVARCHAR field can have: {@link Date#toString()}, which
      * is what the split-parameter path writes, and the dated forms {@link DateUtils} accepts (its day-without-year
-     * forms are left out, since they would land on 1970). The time forms include the DICOM TM shape {@code HHmmss}.
+     * forms are left out, since they would land on 1970), plus the ISO 8601 forms a whole-value write can leave here:
+     * without seconds, with milliseconds, and with a zone offset. The time forms include the DICOM TM shape
+     * {@code HHmmss}.
      */
     private static final String[] STORED_DATE_TIME_FORMATS = {"EEE MMM dd HH:mm:ss z yyyy",
                                                               "yyyy-MM-dd HH:mm:ss.SSS",
                                                               "yyyy-MM-dd HH:mm:ss.S",
                                                               "yyyy-MM-dd HH:mm:ss z",
                                                               "yyyy-MM-dd HH:mm:ss",
+                                                              "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+                                                              "yyyy-MM-dd'T'HH:mm:ssXXX",
+                                                              "yyyy-MM-dd'T'HH:mm:ss.SSS",
                                                               "yyyy-MM-dd'T'HH:mm:ss",
+                                                              "yyyy-MM-dd'T'HH:mm",
                                                               "yyyy-MM-dd",
                                                               "MM/dd/yyyy"};
     private static final String[] STORED_TIME_FORMATS      = {"HH:mm:ss", "HH:mm:ss z", "HHmmss"};

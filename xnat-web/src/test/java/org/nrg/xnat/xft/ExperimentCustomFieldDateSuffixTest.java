@@ -132,6 +132,39 @@ public class ExperimentCustomFieldDateSuffixTest {
     }
 
     @Test
+    public void storedIsoDateTimeWithoutSecondsOrWithMillisecondsIsUpdatedNotReplaced() throws Exception {
+        // ISO 8601 values a whole-value write can leave in the field: the date part must survive a time update.
+        final XFTItem noSeconds = XFTItem.NewItem("xnat:petSessionData", null);
+        noSeconds.setProperty(EXPERIMENT_FIELD, "2012-02-22T13:03");
+        noSeconds.setProperty(EXPERIMENT_FIELD + ".seconds", "15");
+        assertDateTime(noSeconds.getDateProperty(EXPERIMENT_FIELD), 2012, Calendar.FEBRUARY, 22, 13, 3, 15);
+
+        final XFTItem milliseconds = XFTItem.NewItem("xnat:petSessionData", null);
+        milliseconds.setProperty(EXPERIMENT_FIELD, "2012-02-22T13:03:15.123");
+        milliseconds.setProperty(EXPERIMENT_FIELD + ".hours", "9");
+        assertDateTime(milliseconds.getDateProperty(EXPERIMENT_FIELD), 2012, Calendar.FEBRUARY, 22, 9, 3, 15);
+    }
+
+    @Test
+    public void storedIsoDateTimeWithOffsetIsUpdatedNotReplaced() throws Exception {
+        // The offset is honored, so the hour (and near midnight the day) read back depends on the server zone; the
+        // year, month and untouched seconds show that the value was parsed instead of replaced from the base date.
+        for (final String stored : new String[]{"2012-02-22T13:03:15-06:00", "2012-02-22T13:03:15.123-06:00", "2012-02-22T13:03:15Z"}) {
+            final XFTItem item = XFTItem.NewItem("xnat:petSessionData", null);
+            item.setProperty(EXPERIMENT_FIELD, stored);
+
+            item.setProperty(EXPERIMENT_FIELD + ".minutes", "9");
+
+            final Calendar calendar = Calendar.getInstance();
+            calendar.setTime(item.getDateProperty(EXPERIMENT_FIELD));
+            assertEquals(stored, 2012, calendar.get(Calendar.YEAR));
+            assertEquals(stored, Calendar.FEBRUARY, calendar.get(Calendar.MONTH));
+            assertEquals(stored, 9, calendar.get(Calendar.MINUTE));
+            assertEquals(stored, 15, calendar.get(Calendar.SECOND));
+        }
+    }
+
+    @Test
     public void storedValueThatIsNotADateOrTimeIsReplacedFromBaseDate() throws Exception {
         // A DICOM DA value, a date with trailing text and free text must not be read as a date or time
         // (lenient SimpleDateFormat would take "20120222" as 20:12:02); they are replaced from the base date.

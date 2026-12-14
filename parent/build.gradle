@@ -94,16 +94,6 @@ dependencies {
         api libs.jackson.module.jaxb.annotations
         api libs.jackson.module.parameter.names
 
-        // DCM4CHE (v2)
-        api libs.dcm4che.core
-        api libs.dcm4che.iod
-        api libs.dcm4che.image
-        api libs.dcm4che.imageio
-        api libs.dcm4che.imageio.rle
-        api libs.dcm4che.net
-        api libs.dcm4che.tool.dcmecho
-        api libs.dcm4che.tool.dcmqr
-
         // DCM4CHE5
         api libs.dcm4che5.dcm4che.core
         api libs.dcm4che5.dcm4che.dict
@@ -112,6 +102,7 @@ dependencies {
         api libs.dcm4che5.dcm4che.dict.private
         api libs.dcm4che5.dcm4che.image
         api libs.dcm4che5.dcm4che.imageio
+        api libs.dcm4che5.dcm4che.imageio.opencv
         api libs.dcm4che5.dcm4che.imageio.rle
         api libs.dcm4che5.dcm4che.javascript
         api libs.dcm4che5.dcm4che.js.dict
@@ -121,6 +112,7 @@ dependencies {
         api libs.dcm4che5.dcm4che.tool.common
         api libs.dcm4che5.dcm4che.tool.storescp
         api libs.dcm4che5.dcm4che.tool.storescu
+        api libs.dcm4che5.dcm4che.ws.rs
 
         // PixelMed
         api libs.pixelmed.pixelmed

@@ -16,11 +16,13 @@ import com.google.common.base.Joiner;
 import com.google.common.collect.Lists;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.io.filefilter.*;
 import org.apache.commons.lang3.RegExUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.Pair;
+import org.nrg.action.ClientException;
 import org.nrg.action.ServerException;
 import org.nrg.config.entities.Configuration;
 import org.nrg.config.exceptions.ConfigServiceException;
@@ -37,6 +39,8 @@ import org.nrg.xft.event.EventMetaI;
 import org.nrg.xft.event.EventUtils;
 import org.nrg.xft.security.UserI;
 import org.nrg.xft.utils.FileUtils;
+import org.nrg.xft.utils.UnsafePathException;
+import org.restlet.data.Status;
 import org.nrg.xft.utils.fileExtraction.FileExtractor;
 import org.nrg.xft.utils.zip.ZipUtils;
 import org.nrg.xnat.exceptions.ResourceBusyException;
@@ -61,6 +65,8 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
@@ -69,6 +75,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -172,11 +179,21 @@ public class CatalogUtils {
 
         public CatalogData(@Nonnull File catFile, @Nullable XnatResourcecatalog catRes, @Nullable String project,
                            @Nullable String catId, boolean create) throws ServerException {
+            this(catFile, catRes, project, catId, create, false);
+        }
+
+        /**
+         * @param lockHeld true when the caller already holds the exclusive lock on the catalog file (see
+         *                 {@link CatalogUtils#updateCatalog(File, XnatResourcecatalog, String, boolean, Predicate)}),
+         *                 so the read takes no lock of its own.
+         */
+        private CatalogData(@Nonnull File catFile, @Nullable XnatResourcecatalog catRes, @Nullable String project,
+                            @Nullable String catId, boolean create, boolean lockHeld) throws ServerException {
             this.catFile = catFile;
             this.catPath = this.catFile.getParent();
             this.catRes  = catRes;
             if (this.catFile.exists()) {
-                this.catBean = readCatalogBeanFromCatalogFile(catId);
+                this.catBean = readCatalogBeanFromCatalogFile(catId, lockHeld);
             } else if (create) {
                 CatCatalogBean cat = new CatCatalogBean();
                 if (StringUtils.isNotBlank(catId)) cat.setId(catId);
@@ -197,59 +214,26 @@ public class CatalogUtils {
             setCatalogProject(catBean, this.project);
         }
 
-        private CatCatalogBean readCatalogBeanFromCatalogFile(final String catId) throws ServerException {
+        private CatCatalogBean readCatalogBeanFromCatalogFile(final String catId, final boolean lockHeld) throws ServerException {
             CatCatalogBean cat = null;
-            InputStream inputStream = null;
             ThreadAndProcessFileLock fl = null;
             try {
-                fl = ThreadAndProcessFileLock.getThreadAndProcessFileLock(catFile, true);
-                fl.tryLock(2L, TimeUnit.MINUTES);
+                fl = lockHeld ? null : ThreadAndProcessFileLock.getThreadAndProcessFileLock(catFile, true);
+                if (fl != null) {
+                    fl.tryLock(2L, TimeUnit.MINUTES);
+                }
                 //log.trace("{} reader start: {}", System.currentTimeMillis(), fl.toString());
-                try (FileInputStream fis = new FileInputStream(catFile)) {
-                    if (catFile.getName().endsWith(".gz")) {
-                        inputStream = new GZIPInputStream(fis);
-                    } else {
-                        inputStream = fis;
-                    }
-
-                    final XDATXMLReader reader = new XDATXMLReader();
-                    BaseElement base;
-                    try {
-                        base = reader.parse(inputStream);
-                    } catch (SAXParseException exception) {
-                        if (exception.getColumnNumber() == 1 && exception.getLineNumber() == 1 && StringUtils.startsWith(exception.getMessage(), PREMATURE_EOF)) {
-                            log.warn("Tried to read the catalog file at {}, but it was empty. I'm going to regenerate the catalog but you should know something happened to the original file.", catFile.getAbsolutePath());
-                            final CatCatalogBean catalog = new CatCatalogBean();
-                            catalog.setId(catId);
-                            base = catalog;
-                        } else {
-                            throw exception;
-                        }
-                    }
-                    if (base instanceof CatCatalogBean bean) {
-                        cat = bean;
-                        catFileChecksum = getHash(catFile, false);
-                        if (StringUtils.isBlank(catFileChecksum)) {
-                            throw new ServerException("Unable to compute checksum for " + catFile + ". This will be needed to safely write the catalog");
-                        }
-                    }
-                } catch (FileNotFoundException exception) {
-                    log.error("Couldn't find file: {}", catFile, exception);
-                } catch (IOException exception) {
-                    log.error("Error occurred reading file: {}", catFile, exception);
-                } catch (SAXException exception) {
-                    log.error("Error processing XML in file: {}", catFile, exception);
+                try {
+                    cat = parseCatalogFile(catId);
                 } finally {
-                    try {
-                        if (inputStream != null) inputStream.close();
-                    } catch (IOException e) {
-                        // Ignore
+                    if (fl != null) {
+                        fl.unlock();
                     }
-                    fl.unlock();
                     //log.trace("{} reader finish: {}", System.currentTimeMillis(), fl.toString());
                 }
             } catch (IOException e) {
-                log.error("Unable to obtain read lock for file: {}", catFile, e);
+                // The lock's message says what failed: a timeout names the file and how long the read waited.
+                throw new ServerException(e.getMessage(), e);
             } finally {
                 // Only release our reference if we actually obtained one, otherwise we'd decrement another accessor's
                 if (fl != null) {
@@ -261,6 +245,58 @@ public class CatalogUtils {
                 throw new ServerException("No catalog bean stored in " + catFile);
             }
             return cat;
+        }
+
+        /**
+         * Reads and parses the catalog file and records its checksum. Takes no lock: the caller holds one.
+         *
+         * @return The catalog bean, or null when the file could not be read or parsed (already logged).
+         */
+        @Nullable
+        private CatCatalogBean parseCatalogFile(final String catId) {
+            InputStream inputStream = null;
+            try {
+                // One read of the file serves both the parse and the checksum the writer later compares
+                // against; a catalog is small, and on a network mount a second read would be mostly latency.
+                final byte[] bytes = Files.readAllBytes(catFile.toPath());
+                if (catFile.getName().endsWith(".gz")) {
+                    inputStream = new GZIPInputStream(new ByteArrayInputStream(bytes));
+                } else {
+                    inputStream = new ByteArrayInputStream(bytes);
+                }
+
+                final XDATXMLReader reader = new XDATXMLReader();
+                BaseElement base;
+                try {
+                    base = reader.parse(inputStream);
+                } catch (SAXParseException exception) {
+                    if (exception.getColumnNumber() == 1 && exception.getLineNumber() == 1 && StringUtils.startsWith(exception.getMessage(), PREMATURE_EOF)) {
+                        log.warn("Tried to read the catalog file at {}, but it was empty. I'm going to regenerate the catalog but you should know something happened to the original file.", catFile.getAbsolutePath());
+                        final CatCatalogBean catalog = new CatCatalogBean();
+                        catalog.setId(catId);
+                        base = catalog;
+                    } else {
+                        throw exception;
+                    }
+                }
+                if (base instanceof CatCatalogBean bean) {
+                    catFileChecksum = DigestUtils.md5Hex(bytes);
+                    return bean;
+                }
+            } catch (FileNotFoundException | NoSuchFileException exception) {
+                log.error("Couldn't find file: {}", catFile, exception);
+            } catch (IOException exception) {
+                log.error("Error occurred reading file: {}", catFile, exception);
+            } catch (SAXException exception) {
+                log.error("Error processing XML in file: {}", catFile, exception);
+            } finally {
+                try {
+                    if (inputStream != null) inputStream.close();
+                } catch (IOException e) {
+                    // Ignore
+                }
+            }
+            return null;
         }
 
         @Nullable
@@ -1376,7 +1412,8 @@ public class CatalogUtils {
      * @param parentPath        Path to catalog file directory
      * @param project           The project
      * @param destParentPath    Path to catalog file directory desired output location
-     * @return File object represented by CatEntryI
+     * @return File object represented by CatEntryI, or null if there is none or its path leads outside of the
+     *         catalog's folder (see {@link CatalogEntryPathInfo#isWithinCatalogFolder()})
      */
     @Nullable
     public static File getFile(CatEntryI entry,
@@ -1388,6 +1425,9 @@ public class CatalogUtils {
         }
 
         CatalogEntryPathInfo info = new CatalogEntryPathInfo(entry, parentPath, destParentPath);
+        if (!info.isWithinCatalogFolder()) {
+            return null;
+        }
         return getFileOnLocalFileSystem(info.entryPath, info.entryPathDest, project);
     }
 
@@ -1395,6 +1435,8 @@ public class CatalogUtils {
         public String entryPath;            // may be full archive-local path or uri
         public String entryPathDest;        // full path to destination location
         public String catalogRelativePath;  // path relative to catalog
+
+        private final boolean withinCatalogFolder;
 
         public CatalogEntryPathInfo(CatEntryI entry, String parentPath) {
             this(entry, parentPath, null);
@@ -1405,14 +1447,96 @@ public class CatalogUtils {
 
             String uri = entry.getUri();
             catalogRelativePath = getRelativePathForCatalogEntry(entry, parentPath);
-            if (FileUtils.IsUrl(uri, true)) {
+            final boolean remote = FileUtils.IsUrl(uri, true);
+            if (remote) {
                 entryPath = uri;
             } else {
                 entryPath = StringUtils.replace(FileUtils.AppendRootPath(parentPath, catalogRelativePath),
                         "\\", "/");
             }
             entryPathDest = StringUtils.replace(FileUtils.AppendRootPath(destParentPath, catalogRelativePath), "\\", "/");
+
+            // A remote URL is left as it is. The local paths are kept to the catalog's folder and used with their
+            // "." and ".." parts worked out, so the file that is read or deleted is the one that was checked.
+            final String local = remote ? entryPath : getPathWithinCatalogFolder(parentPath, entryPath);
+            final String dest  = getPathWithinCatalogFolder(destParentPath, entryPathDest);
+            withinCatalogFolder = local != null && dest != null;
+            if (withinCatalogFolder) {
+                entryPath = local;
+                entryPathDest = dest;
+            } else {
+                log.warn("The catalog entry with URI \"{}\" gives the path \"{}\", which leads outside of the catalog's folder {}. Its file is not used.", uri, catalogRelativePath, parentPath);
+            }
         }
+
+        /**
+         * Tells whether the entry's file is inside the catalog's folder, where it can be read, replaced or deleted.
+         * When it isn't, the paths are left as they were worked out and must not be used.
+         *
+         * @return <b>true</b> if the local path, and the path the file is put at, are inside the catalog's folder.
+         */
+        public boolean isWithinCatalogFolder() {
+            return withinCatalogFolder;
+        }
+    }
+
+    /**
+     * Gets the path that a catalog entry gives for its file, with its "." and ".." parts worked out, if that path is
+     * inside the catalog's folder.
+     *
+     * <p>The path is compared as it is written, without following links, so a file that a site or a pipeline keeps
+     * elsewhere and links into the folder is inside it. A path that leads by another route to a file that really is
+     * inside the folder is inside it too: an entry whose absolute URI was written with the real path of an archive
+     * that XNAT reaches through a link gets an ID that starts with ".." from
+     * {@link #formalizeCatalog(CatCatalogI, String, String, UserI, EventMetaI)}, which works out the ID from the URI as
+     * it is written. The folder itself is not inside.</p>
+     *
+     * @param catalogFolder The catalog's folder.
+     * @param path          The full path that the entry gives for its file.
+     *
+     * @return The path with its "." and ".." parts worked out, or null if it leads anywhere but inside the folder.
+     */
+    @Nullable
+    public static String getPathWithinCatalogFolder(final String catalogFolder, final String path) {
+        if (StringUtils.isAnyBlank(catalogFolder, path)) {
+            return null;
+        }
+        try {
+            final Path normalized = Path.of(path).normalize();
+            final Path target     = normalized.toAbsolutePath().normalize();
+            final Path folder     = Path.of(catalogFolder).toAbsolutePath().normalize();
+            if (isBelow(target, folder)) {
+                return normalized.toString();
+            }
+            final Path realFolder = folder.toRealPath();
+            if (realFolder.getNameCount() > 0 && isBelow(realPathOf(target), realFolder)) {
+                return normalized.toString();
+            }
+        } catch (IOException | RuntimeException e) {
+            // A path that can't be worked out, or whose folder doesn't exist, isn't inside the folder by where it really
+            // leads.
+        }
+        return null;
+    }
+
+    /**
+     * Gets where a path really leads. A file that doesn't exist leads to where its folder really is: a catalog entry
+     * may name a file without the ".gz" that its file has on disk, which is found when the file is read.
+     */
+    private static Path realPathOf(final Path path) throws IOException {
+        try {
+            return path.toRealPath();
+        } catch (NoSuchFileException e) {
+            final Path parent = path.getParent();
+            if (parent == null || path.getFileName() == null) {
+                throw e;
+            }
+            return parent.toRealPath().resolve(path.getFileName());
+        }
+    }
+
+    private static boolean isBelow(final Path path, final Path folder) {
+        return path.startsWith(folder) && !path.equals(folder);
     }
 
     public static Stats getFileStats(CatCatalogI cat, String parentPath, String project) {
@@ -1863,8 +1987,8 @@ public class CatalogUtils {
                                   final String destination,
                                   final Path tmpRoot,
                                   final List<StagedEntry> staged) throws Exception {
-        final String instance = resolveInstance(fileWriter.getNestedPath(), destination, filename);
-        final File tmpAsFile = tmpRoot.resolve(instance).toFile();
+        final String instance = containedInstance(resolveInstance(fileWriter.getNestedPath(), destination, filename));
+        final File tmpAsFile = stagingFile(tmpRoot, instance);
         Files.createDirectories(tmpAsFile.getParentFile().toPath());
         fileWriter.write(tmpAsFile);
 
@@ -1875,6 +1999,70 @@ public class CatalogUtils {
             }
         } else {
             staged.add(stageOne(tmpAsFile.toPath(), instance));
+        }
+    }
+
+    static final String OUTSIDE_RESOURCE_FOLDER = "A file's path leads outside of its resource's folder.";
+
+    /**
+     * Gets the path, relative to a resource's folder, that an uploaded file is saved at, with its "." and ".." parts
+     * worked out. The path has to name something inside the folder: an absolute path, or one that leads out of the
+     * folder or to the folder itself, is refused. A backslash in the path is a folder separator, as in a path from
+     * Windows, so it is turned into a slash before the path is checked.
+     *
+     * @param instance The path the file is to be saved at, relative to the resource's folder.
+     *
+     * @return The path with its "." and ".." parts worked out.
+     *
+     * @throws ClientException With status 400 when the path is refused.
+     */
+    static String containedInstance(final String instance) throws ClientException {
+        final Path path;
+        try {
+            path = Path.of(StringUtils.replaceChars(StringUtils.defaultString(instance), '\\', '/')).normalize();
+        } catch (InvalidPathException e) {
+            throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST, OUTSIDE_RESOURCE_FOLDER);
+        }
+        if (path.isAbsolute() || path.toString().isEmpty() || path.startsWith("..")) {
+            throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST, OUTSIDE_RESOURCE_FOLDER);
+        }
+        return path.toString().replace('\\', '/');
+    }
+
+    /**
+     * Gets the file an upload is written to before it is moved into the resource. It has to be inside the staging
+     * folder, however its path is written.
+     *
+     * @param tmpRoot  The staging folder.
+     * @param instance The path the file is to be saved at, relative to the resource's folder.
+     *
+     * @return The file in the staging folder.
+     *
+     * @throws ClientException With status 400 when the path leads outside of the staging folder.
+     */
+    static File stagingFile(final Path tmpRoot, final String instance) throws ClientException {
+        try {
+            return FileUtils.resolveWithin(tmpRoot.toFile(), instance);
+        } catch (UnsafePathException e) {
+            throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST, OUTSIDE_RESOURCE_FOLDER);
+        }
+    }
+
+    /**
+     * Checks that each of the paths leads to a place inside the folder, following any links already in it.
+     *
+     * @param folder    The resource's folder.
+     * @param instances The paths, relative to the folder.
+     *
+     * @throws ClientException With status 400 when any path leads outside of the folder.
+     */
+    static void requireInsideFolder(final File folder, final Collection<String> instances) throws ClientException {
+        for (final String instance : instances) {
+            try {
+                FileUtils.resolveWithin(folder, instance);
+            } catch (UnsafePathException | InvalidPathException e) {
+                throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST, OUTSIDE_RESOURCE_FOLDER);
+            }
         }
     }
 
@@ -1973,6 +2161,9 @@ public class CatalogUtils {
         final Map<String, CatalogMapEntry> catalogMap = buildCatalogMap(catalogData);
         final Path destinationDir = catFile.getParentFile().toPath();
         final List<String> duplicates = new ArrayList<>();
+
+        // Every file has to land inside the resource's folder, links included, so all are checked before any is moved.
+        requireInsideFolder(destinationDir.toFile(), staged.stream().map(StagedEntry::instance).collect(Collectors.toList()));
 
         for (final StagedEntry s : staged) {
             final File saveTo = destinationDir.resolve(s.instance()).toFile();
@@ -2187,17 +2378,7 @@ public class CatalogUtils {
      */
     public static void writeCatalogToFile(CatalogData catalogData, boolean calculateChecksums,
                                           Map<String, Map<String, Integer>> auditSummary) throws Exception {
-
-        File catPathFile;
-        if (!(catPathFile = new File(catalogData.catPath)).exists() && !catPathFile.mkdirs()) {
-            throw new IOException("Failed to create required directory: " + catalogData.catPath);
-        }
-
-        if (calculateChecksums) {
-            CatalogUtils.calculateResourceChecksums(catalogData);
-        }
-
-        refreshAuditSummary(catalogData.catBean, auditSummary);
+        prepareCatalogForWrite(catalogData, calculateChecksums, auditSummary);
 
         ThreadAndProcessFileLock fl = null;
         try {
@@ -2212,13 +2393,7 @@ public class CatalogUtils {
                             catalogData.catFile + " since I last read it or I don't have a previous checksum to compare. " +
                             "To avoid overwriting changes, I'm throwing an exception.");
                 }
-                try (final FileOutputStream fos = new FileOutputStream(catalogData.catFile)) {
-                    final OutputStreamWriter fw = new OutputStreamWriter(fos);
-                    catalogData.catBean.toXML(fw);
-                    fw.flush();
-                }
-                // update checksum after we write so this catalogData object will allow a future write
-                catalogData.catFileChecksum = getHash(catalogData.catFile, false);
+                writeCatalogBytes(catalogData);
             } finally {
                 fl.unlock();
                 //log.trace("{} writer finish: {}", System.currentTimeMillis(), fl.toString());
@@ -2232,6 +2407,89 @@ public class CatalogUtils {
                 ThreadAndProcessFileLock.removeThreadAndProcessFileLock(catalogData.catFile);
             }
         }
+    }
+
+    /**
+     * Reads a catalog, lets {@code change} alter it and, when {@code change} returns true, writes it back, all under
+     * one exclusive lock on the catalog file. The archive does this for every catalog of a freshly archived session
+     * ({@code PrearcUtils.cleanupScans}). Holding the exclusive lock from the read to the write takes one lock-file
+     * cycle, and no writer can slip in between, so the write needs no checksum comparison with what was read. The
+     * catalog file is created if it does not exist, as {@link CatalogData#getOrCreate} would.
+     *
+     * @param catFile            The catalog file.
+     * @param catRes             The catalog resource, if known.
+     * @param project            The project, if known.
+     * @param calculateChecksums Whether to compute entry checksums before writing.
+     * @param change             Alters the loaded catalog; returns whether it must be written.
+     *
+     * @return Whether the catalog was written.
+     */
+    public static boolean updateCatalog(final File catFile, @Nullable final XnatResourcecatalog catRes, @Nullable final String project,
+                                        final boolean calculateChecksums, final Predicate<CatalogData> change) throws Exception {
+        ThreadAndProcessFileLock fl = null;
+        try {
+            fl = ThreadAndProcessFileLock.getThreadAndProcessFileLock(catFile, false);
+            fl.tryLock(2L, TimeUnit.MINUTES);   // as long as the read path waits for its lock
+            try {
+                final CatalogData catalogData = new CatalogData(catFile, catRes, project, null, true, true);
+                if (!change.test(catalogData)) {
+                    return false;
+                }
+                prepareCatalogForWrite(catalogData, calculateChecksums, null);
+                writeCatalogBytes(catalogData);
+                return true;
+            } finally {
+                fl.unlock();
+            }
+        } catch (Exception e) {
+            log.error("Error updating catalog file {}", catFile, e);
+            throw e;
+        } finally {
+            // Only release our reference if we actually obtained one, otherwise we'd decrement another accessor's
+            if (fl != null) {
+                ThreadAndProcessFileLock.removeThreadAndProcessFileLock(catFile);
+            }
+        }
+    }
+
+    /**
+     * As {@link #updateCatalog(File, XnatResourcecatalog, String, boolean, Predicate)}, locating the catalog file
+     * from the resource as {@link CatalogData#getOrCreate(String, XnatResourcecatalogI, String)} does.
+     */
+    public static boolean updateCatalog(final String rootPath, final XnatResourcecatalogI resource, @Nullable final String project,
+                                        final boolean calculateChecksums, final Predicate<CatalogData> change) throws Exception {
+        return updateCatalog(getOrCreateCatalogFile(rootPath, resource, project),
+                             resource instanceof XnatResourcecatalog xr ? xr : null, project, calculateChecksums, change);
+    }
+
+    private static void prepareCatalogForWrite(final CatalogData catalogData, final boolean calculateChecksums,
+                                               @Nullable final Map<String, Map<String, Integer>> auditSummary) throws IOException {
+        File catPathFile;
+        if (!(catPathFile = new File(catalogData.catPath)).exists() && !catPathFile.mkdirs()) {
+            throw new IOException("Failed to create required directory: " + catalogData.catPath);
+        }
+
+        if (calculateChecksums) {
+            CatalogUtils.calculateResourceChecksums(catalogData);
+        }
+
+        refreshAuditSummary(catalogData.catBean, auditSummary);
+    }
+
+    /**
+     * Renders the catalog, writes the bytes and records their checksum. The caller holds the write lock. Rendering
+     * first leaves the file untouched if rendering fails, and checksumming the bytes in hand costs no second read
+     * of the file just written.
+     */
+    private static void writeCatalogBytes(final CatalogData catalogData) throws Exception {
+        final ByteArrayOutputStream rendered = new ByteArrayOutputStream();
+        final OutputStreamWriter    fw       = new OutputStreamWriter(rendered);
+        catalogData.catBean.toXML(fw);
+        fw.flush();
+        final byte[] bytes = rendered.toByteArray();
+        Files.write(catalogData.catFile.toPath(), bytes);
+        // update checksum after we write so this catalogData object will allow a future write
+        catalogData.catFileChecksum = DigestUtils.md5Hex(bytes);
     }
 
     @Nonnull

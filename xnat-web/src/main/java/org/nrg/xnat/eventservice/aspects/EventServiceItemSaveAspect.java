@@ -66,6 +66,7 @@ public class EventServiceItemSaveAspect {
         StopWatch sw = new StopWatch();
         sw.start();
         Object proceedingReturn = null;
+        final SaveOnce save = new SaveOnce(joinPoint);
         try {
             if (isItemA(item, XnatType.USER)) {
                 //retVal = joinPoint.proceed();
@@ -82,7 +83,7 @@ public class EventServiceItemSaveAspect {
                         xnatObjectIntrospectionService.storedInDatabase(new ArcProject(item));
                 if (!alreadyStored){
                     log.debug("New Project Data Save" + " : xsiType:" + item.getXSIType());
-                    proceedingReturn = joinPoint.proceed();
+                    proceedingReturn = save.proceed();
                     triggerProjectCreate(item instanceof XnatProjectdataI xpi ? xpi : new XnatProjectdata(item), user);
                 } else {
                     log.debug("Existing Project Data Save" + " : xsiType:" + item.getXSIType());
@@ -96,7 +97,7 @@ public class EventServiceItemSaveAspect {
                 log.debug("Project Asset Data Save" + " : xsiType:" + item.getXSIType());
                 XnatAbstractprojectassetI projectAsset = item instanceof XnatAbstractprojectassetI xai ?
                         xai : new XnatAbstractprojectasset(item) {};
-                proceedingReturn = joinPoint.proceed();
+                proceedingReturn = save.proceed();
                 triggerProjectAssetCreate(projectAsset, user);
                 if (log.isDebugEnabled() && sw.isRunning()) {
                     sw.stop();
@@ -108,9 +109,16 @@ public class EventServiceItemSaveAspect {
                 if (!alreadyStored) {
                     // New subject save
                     log.debug("New Subject Data Save" + " : xsiType:" + item.getXSIType());
+                    final String keyBeforeSave = item.getItem().getPKValueString();
                     // ** Proceed with save operation ** //
-                    proceedingReturn = joinPoint.proceed();
-                    triggerSubjectCreate(subject, user);
+                    proceedingReturn = save.proceed();
+                    if (!savedAsAnotherItem(item, keyBeforeSave)) {
+                        triggerSubjectCreate(subject, user);
+                    } else {
+                        // The subject was stored as the one that has its project and label, so it isn't new, but the
+                        // save may have added experiments to it. Which ones it added isn't known here.
+                        triggerSubjectChildrenCreate(subject, user);
+                    }
 
                 } else if (item instanceof XnatSubjectdataI &&
                         (subject.getExperiments_experiment() == null || subject.getExperiments_experiment().isEmpty())){
@@ -146,7 +154,7 @@ public class EventServiceItemSaveAspect {
                     removedSubjectAssessorIds.forEach(assessorId -> deletedAssessors.add(XnatSubjectassessordata.getXnatSubjectassessordatasById(assessorId, user, false)));
 
                     // ** Proceed with save operation ** //
-                    proceedingReturn = joinPoint.proceed();
+                    proceedingReturn = save.proceed();
 
 
                     // All Subject Assessors
@@ -184,6 +192,7 @@ public class EventServiceItemSaveAspect {
             } else if (isItemA(item, XnatType.SUBJECT_ASSESSOR)) {
                 XnatSubjectassessordataI subjectAssessor = item instanceof XnatSubjectassessordataI xsi ? xsi : new XnatSubjectassessordata(item);
                 boolean subAssessorAlreadyStored = xnatObjectIntrospectionService.storedInDatabase(subjectAssessor);
+                final String keyBeforeSave = item.getItem().getPKValueString();
 
                 if (isItemA(item, XnatType.SESSION)) {
                     XnatImagesessiondataI session = item instanceof XnatImagesessiondataI xii ? xii : new XnatImagesessiondata(item);
@@ -191,14 +200,21 @@ public class EventServiceItemSaveAspect {
                         log.debug("New Session Data Save : xsiType: {}", item.getXSIType());
 
                         // ** Proceed with save operation ** //
-                        proceedingReturn = joinPoint.proceed();
-                        triggerSessionCreate(session, user);
+                        proceedingReturn = save.proceed();
+                        if (!savedAsAnotherItem(item, keyBeforeSave)) {
+                            triggerSessionCreate(session, user);
+                        } else {
+                            // The session was stored as the one that has its project and label, so it isn't new, but
+                            // the save may have added scans, assessors, or resources to it. Which ones it added isn't
+                            // known here.
+                            triggerSessionChildrenCreate(session, user);
+                        }
                     } else {
                         log.debug("Existing Session Data Save : xsiType: {}", item.getXSIType());
                         List<String> preScanIds = xnatObjectIntrospectionService.getStoredScanIds((XnatExperimentdata) session);
 
                         // ** Proceed with save operation ** //
-                        proceedingReturn = joinPoint.proceed();
+                        proceedingReturn = save.proceed();
                         List<String> postScanIds = xnatObjectIntrospectionService.getStoredScanIds((XnatExperimentdata) session);
                         postScanIds.removeAll(preScanIds);
                         if (!postScanIds.isEmpty()) {
@@ -216,9 +232,9 @@ public class EventServiceItemSaveAspect {
 
                 // If subject assessor hasn't already been allowed to complete save, do it now
                 if (proceedingReturn == null) {
-                    proceedingReturn = joinPoint.proceed();
+                    proceedingReturn = save.proceed();
                 }
-                if (!subAssessorAlreadyStored) {
+                if (!subAssessorAlreadyStored && !savedAsAnotherItem(item, keyBeforeSave)) {
                     triggerSubjectAssessorCreate(subjectAssessor, user);
                 } else {
                     //Subject Assessor Updated - no-op
@@ -241,7 +257,7 @@ public class EventServiceItemSaveAspect {
                     }
                 }
                 log.debug("Resource.Status.UPDATED detected");
-                proceedingReturn = joinPoint.proceed();
+                proceedingReturn = save.proceed();
                 triggerResourceUpdate(resource, user, project);
 
             } else if (isItemA(item, XnatType.SCAN)) {
@@ -256,7 +272,7 @@ public class EventServiceItemSaveAspect {
                     List<String> preResourceLabels = xnatObjectIntrospectionService.getStoredScanResourceLabels(sc);
 
                     // ** Proceed with save operation ** //
-                    proceedingReturn = joinPoint.proceed();
+                    proceedingReturn = save.proceed();
                     // Trigger resource create on any new resources
                     sc.getFile().stream()
                       .filter(rs -> rs instanceof XnatResourcecatalog)
@@ -271,7 +287,7 @@ public class EventServiceItemSaveAspect {
                 // New Scan
                 else {
                     log.debug("Image Scan Data Save : xsiType:" + item.getXSIType());
-                    proceedingReturn = joinPoint.proceed();
+                    proceedingReturn = save.proceed();
                     triggerScanCreate(sc, project, user);
                 }
                 if(log.isDebugEnabled() && sw.isRunning()) {
@@ -283,11 +299,14 @@ public class EventServiceItemSaveAspect {
                 if(!Strings.isNullOrEmpty(assessor.getImagesessionId())){
                     if(!xnatObjectIntrospectionService.storedInDatabase(assessor)) {
                         log.debug("Image Assessor Data Save" + " : xsiType:" + item.getXSIType());
-                        proceedingReturn = joinPoint.proceed();
-                        triggerImageAssessorCreate(assessor, user);
+                        final String keyBeforeSave = item.getItem().getPKValueString();
+                        proceedingReturn = save.proceed();
+                        if (!savedAsAnotherItem(item, keyBeforeSave)) {
+                            triggerImageAssessorCreate(assessor, user);
+                        }
                     } else {
                         log.debug("Image Assessor Data Update" + " : xsiType:" + item.getXSIType());
-                        proceedingReturn = joinPoint.proceed();
+                        proceedingReturn = save.proceed();
                         triggerImageAssessorUpdate(assessor, user);
                     }
                 }
@@ -298,13 +317,13 @@ public class EventServiceItemSaveAspect {
             }
 
         } catch (Throwable e) {
-            log.error("Exception in EventServiceItemSaveAspect.processItemSaveTrigger() joinpoint.proceed(): " + joinPoint.toString()
-//                    + "item: " + item.toString()
-//                    + "user: " + user.toString()
-                    + "\n" + Arrays.toString(e.getStackTrace()));
+            if (save.failure != null) {
+                throw save.failure;
+            }
+            log.error("Event Service handling failed around {}", joinPoint, e);
         }
         if (proceedingReturn == null) {
-            proceedingReturn = joinPoint.proceed();
+            proceedingReturn = save.proceed();
         }
         return proceedingReturn;
     }
@@ -361,11 +380,14 @@ public class EventServiceItemSaveAspect {
     //** Subject Triggers **//
     private void triggerSubjectCreate(XnatSubjectdataI subject, UserI user){
         eventService.triggerEvent(new SubjectEvent(subject, user.getLogin(), SubjectEvent.Status.CREATED, subject.getProject()));
+        triggerSubjectChildrenCreate(subject, user);
+    }
+    private void triggerSubjectChildrenCreate(XnatSubjectdataI subject, UserI user){
         if (subject.getExperiments_experiment() != null) {
             for (XnatSubjectassessordataI sa : subject.getExperiments_experiment()) {
                 triggerSubjectAssessorCreate(sa, user);
-                if (sa instanceof XnatImageassessordataI) {
-                    triggerSessionCreate((XnatImagesessiondataI) sa, user);
+                if (sa instanceof XnatImagesessiondataI session) {
+                    triggerSessionCreate(session, user);
                 }
             }
         }
@@ -403,6 +425,9 @@ public class EventServiceItemSaveAspect {
     }
     private void triggerSessionCreate(XnatImagesessiondataI session, UserI user){
         eventService.triggerEvent(new SessionEvent(session, user.getLogin(), SessionEvent.Status.CREATED, session.getProject()));
+        triggerSessionChildrenCreate(session, user);
+    }
+    private void triggerSessionChildrenCreate(XnatImagesessiondataI session, UserI user){
         List<XnatImagescandataI> scans = session.getScans_scan();
         if (scans != null && !scans.isEmpty()) {
             scans.forEach(sc -> triggerScanCreate(sc, session.getProject(), user));
@@ -475,6 +500,44 @@ public class EventServiceItemSaveAspect {
         IMAGE_ASSESSOR,
         SUBJECT_ASSESSOR,
         PROJECT_ASSET
+    }
+
+    /**
+     * Whether a save stored the item as an update of another row rather than creating it. XFT does that when a new
+     * item matches a stored row on its unique fields, such as project and label, and gives the item that row's key.
+     */
+    private static boolean savedAsAnotherItem(final ItemI item, final String keyBeforeSave) {
+        return StringUtils.isNotBlank(keyBeforeSave) && !StringUtils.equals(keyBeforeSave, item.getItem().getPKValueString());
+    }
+
+    /**
+     * Runs the intercepted save at most once, however often the event handling asks for it, and rethrows its failure.
+     * A save can return null: one of the saves this aspect wraps is void.
+     */
+    private static final class SaveOnce {
+        private final ProceedingJoinPoint joinPoint;
+        private       boolean             ran;
+        private       Object              result;
+        private       Throwable           failure;
+
+        private SaveOnce(final ProceedingJoinPoint joinPoint) {
+            this.joinPoint = joinPoint;
+        }
+
+        private Object proceed() throws Throwable {
+            if (!ran) {
+                ran = true;
+                try {
+                    result = joinPoint.proceed();
+                } catch (Throwable e) {
+                    failure = e;
+                }
+            }
+            if (failure != null) {
+                throw failure;
+            }
+            return result;
+        }
     }
 
     private Boolean isItemA(ItemI item, XnatType type){

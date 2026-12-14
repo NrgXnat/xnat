@@ -54,6 +54,8 @@
     // out of global scope
     (function(){
 
+        ## Every stored value below is written between quotes in script, so each goes through escapeJsString. The
+        ## renderer in breadcrumbs.js then writes each as text.
         const crumbs = [];
 
         #if($!projectId && $!projectId != "")
@@ -84,30 +86,30 @@
                     #if($!displayId)
                         // 61
                         crumbs.push({
-                            id:    '$displayId',
-                            type:  '$displayManager.getSingularDisplayNameForProject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($displayId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForProject().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:projectData").addPathInfo("search_field","xnat:projectData.ID").addPathInfo("search_value","$projectId")',
-                            label: '$displayId'
+                            label: '$!turbineUtils.escapeJsString($displayId)'
                         });
 
                     #end
                     #if($subject)
                         // 71
                         crumbs.push({
-                            id:    '$!subjectId',
-                            type:  '$displayManager.getSingularDisplayNameForSubject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($!subjectId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForSubject().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:subjectData").addPathInfo("search_field","xnat:subjectData.ID").addPathInfo("search_value","$subjectId").addPathInfo("project","$projectId")',
-                            label: '#if($!subject.getIdentifier($projectId, true))$!subject.getIdentifier($projectId, true)#elseif($subject.getLabel())$!subject.getLabel()#else$!subjectId#end'
+                            label: '#if($!subject.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!subject.getIdentifier($projectId, true))#elseif($subject.getLabel())$!turbineUtils.escapeJsString($!subject.getLabel())#else$!turbineUtils.escapeJsString($!subjectId)#end'
                         });
 
                     #end
                     #if($mr)
                         // 81
                         crumbs.push({
-                            id:    '$!mr.getId()',
+                            id:    '$!turbineUtils.escapeJsString($!mr.getId())',
                             type:  'MR',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:mrSessionData").addPathInfo("search_field","xnat:mrSessionData.ID").addPathInfo("search_value","$mr.getId()").addPathInfo("project","$projectId")',
-                            label: '#if($!mr.getIdentifier($projectId, true))$!mr.getIdentifier($projectId, true)#elseif($mr.getLabel())$!mr.getLabel()#else$!mr.getId()#end'
+                            label: '#if($!mr.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!mr.getIdentifier($projectId, true))#elseif($mr.getLabel())$!turbineUtils.escapeJsString($!mr.getLabel())#else$!turbineUtils.escapeJsString($!mr.getId())#end'
                         });
 
                     #end
@@ -115,9 +117,9 @@
                         #if($om.getId())
                             // 92
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","$om.getXSIType()").addPathInfo("search_field","$om.getXSIType().ID").addPathInfo("search_value","$om.getId()").addPathInfo("project","$projectId")',
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -132,7 +134,7 @@
                             // 108
                             crumbs.push({
                                 link:  #makeDefaultLink(),
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId,true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId,true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -162,30 +164,30 @@
                     #if($!displayId)
                         // 139
                         crumbs.push({
-                            id:    '$displayId',
-                            type:  '$displayManager.getSingularDisplayNameForProject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($displayId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForProject().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:projectData").addPathInfo("search_field","xnat:projectData.ID").addPathInfo("search_value","$projectId")',
-                            label: '$displayId'
+                            label: '$!turbineUtils.escapeJsString($displayId)'
                         });
 
                     #end
                     #if($subject)
                         // 149
                         crumbs.push({
-                            id:    '$!subjectId',
-                            type:  '$displayManager.getSingularDisplayNameForSubject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($!subjectId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForSubject().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:subjectData").addPathInfo("search_field","xnat:subjectData.ID").addPathInfo("search_value","$subjectId").addPathInfo("project","$projectId")',
-                            label: '#if($!subject.getIdentifier($projectId, true))$!subject.getIdentifier($projectId, true)#elseif($subject.getLabel())$!subject.getLabel()#else$!subjectId#end'
+                            label: '#if($!subject.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!subject.getIdentifier($projectId, true))#elseif($subject.getLabel())$!turbineUtils.escapeJsString($!subject.getLabel())#else$!turbineUtils.escapeJsString($!subjectId)#end'
                         });
 
                     #end
                     #if($pet)
                         // 159
                         crumbs.push({
-                            id:    '$!pet.getId()',
+                            id:    '$!turbineUtils.escapeJsString($!pet.getId())',
                             type:  'PET',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:petSessionData").addPathInfo("search_field","xnat:petSessionData.ID").addPathInfo("search_value","$pet.getId()").addPathInfo("project","$projectId")',
-                            label: '#if($!pet.getIdentifier($projectId, true))$!pet.getIdentifier($projectId, true)#elseif($pet.getLabel())$!pet.getLabel()#else$!pet.getId()#end'
+                            label: '#if($!pet.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!pet.getIdentifier($projectId, true))#elseif($pet.getLabel())$!turbineUtils.escapeJsString($!pet.getLabel())#else$!turbineUtils.escapeJsString($!pet.getId())#end'
                         });
 
                     #end
@@ -193,9 +195,9 @@
                         #if($om.getId())
                             // 170
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","$om.getXSIType()").addPathInfo("search_field","$om.getXSIType().ID").addPathInfo("search_value","$om.getId()").addPathInfo("project","$projectId")',
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -209,9 +211,9 @@
                         #if($om.getId())
                             // 186
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  #makeDefaultLink(),
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -234,20 +236,20 @@
                     #if($!displayId)
                         // 211
                         crumbs.push({
-                            id:    '$displayId',
-                            type:  '$displayManager.getSingularDisplayNameForProject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($displayId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForProject().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:projectData").addPathInfo("search_field","xnat:projectData.ID").addPathInfo("search_value","$projectId")',
-                            label: '$displayId'
+                            label: '$!turbineUtils.escapeJsString($displayId)'
                         });
 
                     #end
                     #if($subject)
                         // 221
                         crumbs.push({
-                            id:    '$!subjectId',
-                            type:  '$displayManager.getSingularDisplayNameForSubject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($!subjectId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForSubject().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:subjectData").addPathInfo("search_field","xnat:subjectData.ID").addPathInfo("search_value","$subjectId").addPathInfo("project","$projectId")',
-                            label: '#if($!subject.getIdentifier($projectId, true))$!subject.getIdentifier($projectId, true)#elseif($subject.getLabel())$!subject.getLabel()#else$!subjectId#end'
+                            label: '#if($!subject.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!subject.getIdentifier($projectId, true))#elseif($subject.getLabel())$!turbineUtils.escapeJsString($!subject.getLabel())#else$!turbineUtils.escapeJsString($!subjectId)#end'
                         });
 
                     #end
@@ -255,9 +257,9 @@
                         #if($om.getId())
                             // 232
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","$om.getXSIType()").addPathInfo("search_field","$om.getXSIType().ID").addPathInfo("search_value","$om.getId()").addPathInfo("project","$projectId")',
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -272,9 +274,9 @@
                             #set ($xsitype = "#escapeHTML($om.getXSIType())");
                             // 248
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","$xsitype").addPathInfo("search_field","${xsitype}.ID").addPathInfo("search_value","$om.getId()").addPathInfo("project","$projectId")',
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -302,30 +304,30 @@
                     #if($!displayId)
                         // 278
                         crumbs.push({
-                            id:    '$displayId',
-                            type:  '$displayManager.getSingularDisplayNameForProject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($displayId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForProject().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:projectData").addPathInfo("search_field","xnat:projectData.ID").addPathInfo("search_value","$projectId")',
-                            label: '$displayId'
+                            label: '$!turbineUtils.escapeJsString($displayId)'
                         });
 
                     #end
                     #if($subject)
                         // 288
                         crumbs.push({
-                            id:    '$!subjectId',
-                            type:  '$displayManager.getSingularDisplayNameForSubject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($!subjectId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForSubject().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:subjectData").addPathInfo("search_field","xnat:subjectData.ID").addPathInfo("search_value","$subjectId").addPathInfo("project","$projectId")',
-                            label: '#if($!subject.getIdentifier($projectId, true))$!subject.getIdentifier($projectId, true)#elseif($subject.getLabel())$!subject.getLabel()#else$!subjectId#end'
+                            label: '#if($!subject.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!subject.getIdentifier($projectId, true))#elseif($subject.getLabel())$!turbineUtils.escapeJsString($!subject.getLabel())#else$!turbineUtils.escapeJsString($!subjectId)#end'
                         });
 
                     #end
                     #if($imageSession)
                         // 298
                         crumbs.push({
-                            id:    '$!imageSession.getId()',
-                            type:  '$displayManager.getSingularDisplayNameForImageSession().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($!imageSession.getId())',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForImageSession().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","$imageSession.getXSIType()").addPathInfo("search_field","${imageSession.getXSIType()}.ID").addPathInfo("search_value","$imageSession.getId()").addPathInfo("project","$projectId")',
-                            label: '#if($!imageSession.getIdentifier($projectId, true))$!imageSession.getIdentifier($projectId, true)#elseif($imageSession.getLabel())$!imageSession.getLabel()#else$!imageSession.getId()#end'
+                            label: '#if($!imageSession.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!imageSession.getIdentifier($projectId, true))#elseif($imageSession.getLabel())$!turbineUtils.escapeJsString($!imageSession.getLabel())#else$!turbineUtils.escapeJsString($!imageSession.getId())#end'
                         });
 
                     #end
@@ -333,9 +335,9 @@
                         #if($om.getId())
                             // 309
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","$om.getXSIType()").addPathInfo("search_field","$om.getXSIType().ID").addPathInfo("search_value","$om.getId()").addPathInfo("project","$projectId")',
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -349,9 +351,9 @@
                         #if($om.getId())
                             // 325
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  #makeDefaultLink(),
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -379,30 +381,30 @@
                     #if($!displayId)
                         // 380
                         crumbs.push({
-                            id:    '$displayId',
-                            type:  '$displayManager.getSingularDisplayNameForProject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($displayId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForProject().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:projectData").addPathInfo("search_field","xnat:projectData.ID").addPathInfo("search_value","$projectId")',
-                            label: '$displayId'
+                            label: '$!turbineUtils.escapeJsString($displayId)'
                         });
 
                     #end
                     #if($subject)
                         // 390
                         crumbs.push({
-                            id:    '$!subjectId',
-                            type:  '$displayManager.getSingularDisplayNameForSubject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($!subjectId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForSubject().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:subjectData").addPathInfo("search_field","xnat:subjectData.ID").addPathInfo("search_value","$subjectId").addPathInfo("project","$projectId")',
-                            label: '#if($!subject.getIdentifier($projectId, true))$!subject.getIdentifier($projectId, true)#elseif($subject.getLabel())$!subject.getLabel()#else$!subjectId#end'
+                            label: '#if($!subject.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!subject.getIdentifier($projectId, true))#elseif($subject.getLabel())$!turbineUtils.escapeJsString($!subject.getLabel())#else$!turbineUtils.escapeJsString($!subjectId)#end'
                         });
 
                     #end
                     #if($imageSession)
                         // 400
                         crumbs.push({
-                            id:    '$!imageSession.getId()',
-                            type:  '$displayManager.getSingularDisplayNameForImageSession().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($!imageSession.getId())',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForImageSession().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","$imageSession.getXSIType()").addPathInfo("search_field","${imageSession.getXSIType()}.ID").addPathInfo("search_value","$imageSession.getId()").addPathInfo("project","$projectId")',
-                            label: '#if($!imageSession.getIdentifier($projectId, true))$!imageSession.getIdentifier($projectId, true)#elseif($imageSession.getLabel())$!imageSession.getLabel()#else$!imageSession.getId()#end'
+                            label: '#if($!imageSession.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!imageSession.getIdentifier($projectId, true))#elseif($imageSession.getLabel())$!turbineUtils.escapeJsString($!imageSession.getLabel())#else$!turbineUtils.escapeJsString($!imageSession.getId())#end'
                         });
 
                     #end
@@ -410,9 +412,9 @@
                         #if($om.getId())
                             // 411
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  '$content.getURI("")/data/experiments/$!imageSession.getId()/scans/$om.getId()?format=html',
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -426,9 +428,9 @@
                         #if($om.getId())
                             // 427
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  '$content.getURI("")/data/experiments/$!imageSession.getId()/scans/$om.getId()?format=html',
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -441,11 +443,11 @@
                     #if($!displayId)
                         // 339
                         crumbs.push({
-                            id:    '$displayId',
-                            type:  '$displayManager.getSingularDisplayNameForProject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($displayId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForProject().toUpperCase())',
                             link:  window.isProjectPage ? null :
                                            '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:projectData").addPathInfo("search_field","xnat:projectData.ID").addPathInfo("search_value","$projectId")',
-                            label: '$displayId'
+                            label: '$!turbineUtils.escapeJsString($displayId)'
                         });
 
                     #end
@@ -453,9 +455,9 @@
                         #if($om.getId())
                             // 351
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","$om.getXSIType()").addPathInfo("search_field","$om.getXSIType().ID").addPathInfo("search_value","$om.getId()").addPathInfo("project","$projectId")',
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -472,9 +474,9 @@
                             var l = #makeDefaultLink();
                             if (!window.isProjectPage){
                                 crumbs.push({
-                                    id:    '$!om.getId()',
+                                    id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                     link:  #makeDefaultLink(),
-                                    label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                    label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                                 });
                             }
                         #end
@@ -485,10 +487,10 @@
                     #if($!displayId)
                         // 384
                         crumbs.push({
-                            id:    '$displayId',
-                            type:  '$displayManager.getSingularDisplayNameForProject().toUpperCase()',
+                            id:    '$!turbineUtils.escapeJsString($displayId)',
+                            type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForProject().toUpperCase())',
                             link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:projectData").addPathInfo("search_field","xnat:projectData.ID").addPathInfo("search_value","$projectId")',
-                            label: '$displayId'
+                            label: '$!turbineUtils.escapeJsString($displayId)'
                         });
 
                     #end
@@ -496,9 +498,9 @@
                         #if($om.getId())
                             // 395
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","$om.getXSIType()").addPathInfo("search_field","$om.getXSIType().ID").addPathInfo("search_value","$om.getId()").addPathInfo("project","$projectId")',
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -512,9 +514,9 @@
                         #if($om.getId())
                             // 411
                             crumbs.push({
-                                id:    '$!om.getId()',
+                                id:    '$!turbineUtils.escapeJsString($!om.getId())',
                                 link:  #makeDefaultLink(),
-                                label: '#if($!om.getIdentifier($projectId, true))$!om.getIdentifier($projectId, true)#elseif($om.getLabel())$!om.getLabel()#else$!om.getId()#end'
+                                label: '#if($!om.getIdentifier($projectId, true))$!turbineUtils.escapeJsString($!om.getIdentifier($projectId, true))#elseif($om.getLabel())$!turbineUtils.escapeJsString($!om.getLabel())#else$!turbineUtils.escapeJsString($!om.getId())#end'
                             });
 
                         #end
@@ -527,7 +529,7 @@
                     // 426
                     crumbs.push({
                         link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:projectData").addPathInfo("search_field","xnat:projectData.ID").addPathInfo("search_value","$projectId")',
-                        label: '$displayManager.getSingularDisplayNameForProject().toUpperCase(): $!projectId'
+                        label: '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForProject().toUpperCase()): $!turbineUtils.escapeJsString($!projectId)'
                     });
 
                     #if($page_name)
@@ -543,10 +545,10 @@
                 //NO OM
                 // 443
                 crumbs.push({
-                    id:    '$!projectId',
-                    type:  '$displayManager.getSingularDisplayNameForProject().toUpperCase()',
+                    id:    '$!turbineUtils.escapeJsString($!projectId)',
+                    type:  '$!turbineUtils.escapeJsString($displayManager.getSingularDisplayNameForProject().toUpperCase())',
                     link:  '$link.setAction("DisplayItemAction").addPathInfo("search_element","xnat:projectData").addPathInfo("search_field","xnat:projectData.ID").addPathInfo("search_value","$projectId")',
-                    label: '$!projectId'
+                    label: '$!turbineUtils.escapeJsString($!projectId)'
                 });
 
                 #if($page_name)

@@ -17,7 +17,11 @@ import java.lang.annotation.Target;
 
 /**
  * The Interface XnatTask.
+ *
+ * @deprecated Execution resolvers decide where {@link XnatTask} tasks run, and those are deprecated. Kept for
+ * plugins for now, and will be removed in a later release.
  */
+@Deprecated
 @Documented
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.TYPE)

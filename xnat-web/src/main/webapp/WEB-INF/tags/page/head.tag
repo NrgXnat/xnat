@@ -1,5 +1,6 @@
 <%@ tag description="Head Element" pageEncoding="UTF-8" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <%@ taglib prefix="pg" tagdir="/WEB-INF/tags/page" %>
 
 <%@ attribute name="title" %>
@@ -24,7 +25,7 @@
     <pg:init/>
     <pg:jsvars/>
 
-    <c:set var="rootUrl" value="${sessionScope.themeRoot}"/>
+    <c:set var="rootUrl" value="${fn:escapeXml(sessionScope.themeRoot)}"/>
 
     <%--<link type="text/css" rel="stylesheet" href="${rootUrl}/scripts/lib/bootstrap/themes/xnat/bootstrap.css">--%>
     <link type="text/css" rel="stylesheet" href="${rootUrl}/style/app.css">
@@ -125,7 +126,7 @@
         ]);
     </script>
 
-    <!-- sessionScope.themeName: ${sessionScope.themeName} -->
+    <!-- sessionScope.themeName: ${fn:escapeXml(sessionScope.themeName)} -->
     <!-- sessionScope.siteRoot:  <c:url value="/"/> -->
     <!-- sessionScope.csrfToken: ${sessionScope.csrfToken} -->
 

@@ -63,6 +63,7 @@ import org.nrg.xnat.status.ListenerUtils;
 import org.nrg.xnat.turbine.utils.XNATSessionPopulater;
 import org.nrg.xnat.turbine.utils.XNATUtils;
 import org.nrg.xnat.utils.CatalogUtils;
+import org.nrg.xnat.utils.PhaseTimer;
 import org.nrg.xnat.utils.WorkflowUtils;
 import org.restlet.data.Status;
 import org.xml.sax.SAXException;
@@ -388,6 +389,7 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
      * @see java.util.concurrent.Callable#call()
      */
     public String call() throws ClientException, ServerException {
+        final PhaseTimer timer = new PhaseTimer();
         try {
             lock(prearcSession.getUrl());
         } catch (LockedItemException e3) {
@@ -464,10 +466,13 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
             } catch (Exception e) {
                 try {
                     Thread.sleep(10000);
-                } catch (InterruptedException ignored) {
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw e;
                 }
                 fixSubject(c, true);
             }
+            timer.lap("prepare");
 
             try {
                 MergePrearcToArchiveSession mergePrearcToArchiveSession;
@@ -508,6 +513,7 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
                         }
                     }
 
+                    timer.lap("validate");
                     if (arcSessionDir.exists()) {
                         processing("merging files data with existing session");
                     } else {
@@ -520,6 +526,7 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
                     if (scanIdValidator.needsScanIdCorrection()) {
                         scanIdValidator.call();
                     }
+                    timer.lap("scan-ids");
 
                     SaveHandlerI<XnatImagesessiondata> saveImpl = merged -> {
                         if (SaveItemHelper.authorizedSave(merged, user, false, false, c)) {
@@ -571,6 +578,7 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
                                                                                   saveImpl, user, workflow.buildEvent());
 
                     ListenerUtils.addListeners(this, mergePrearcToArchiveSession).call();
+                    timer.lap("merge");
 
                 } catch (Exception e) {
                     if (existing != null) {
@@ -601,6 +609,7 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
                 File         projectDir          = timestampedDir.getParentFile();
                 deleteIfEmpty(timestampedDir);
                 deleteIfEmpty(projectDir);
+                timer.lap("cleanup-prearchive");
                 try {
                     workflow.setStepDescription(PersistentWorkflowUtils.COMPLETE);
                     WorkflowUtils.complete(workflow, workflow.buildEvent());
@@ -613,6 +622,7 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
                 }
 
                 postArchive(user, merged, params);
+                timer.lap("post-archive");
 
                 final String triggerPipelines = (String) params.get(TRIGGER_PIPELINES);
                 //if triggerPipelines!=false
@@ -631,6 +641,7 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
 
         final String url = buildURI(project, src);
 
+        PhaseTimer.LOG.info("Archived {} to {}: {}", prearcSession.getUrl(), url, timer);
         completed("archiving operation complete");
         return url;
     }
@@ -803,20 +814,17 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
         return uriBuilder.toString();
     }
 
-    private synchronized void getOrCreateSubject(final String idOrLabel, final boolean allowNewSubject, final EventMetaI c) throws ServerException {
+    private void getOrCreateSubject(final String idOrLabel, final boolean allowNewSubject, final EventMetaI c) throws ServerException {
         final String token = getSubjectLockToken(idOrLabel);
         log.debug("Got lock token {} for subject {}", token, idOrLabel);
         try {
-            while (!requestSubjectLock(token)) {
-                try {
-                    log.debug("Didn't get a lock for subject {}, waiting until further notice (or 10 seconds, whichever comes first)", idOrLabel);
-                    wait(10000);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    log.error("Thread interrupted while waiting for lock on subject {} to be released", idOrLabel, e);
-                }
-            }
-
+            acquireSubjectLock(token);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            failed("interrupted while waiting for subject " + idOrLabel);
+            throw new ServerException("Interrupted while waiting for the lock on subject " + idOrLabel, e);
+        }
+        try {
             log.debug("Got a lock for subject {}, now trying to get or create the subject in project {}", idOrLabel, project);
             final XnatSubjectdata existing = retrieveMatchingSubject(idOrLabel, project, user);
             if (existing != null) {
@@ -847,23 +855,34 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
             subject.setId(subjectId);
             log.debug("Subject {} in project {} now has ID {}", idOrLabel, project, subjectId);
 
+            Exception saveFailure = null;
             try {
                 SaveItemHelper.authorizedSave(subject, user, false, false, c);
-                XDAT.triggerXftItemEvent(subject, CREATE);
-                log.info("Successfully create subject {} with ID {} in project {}", idOrLabel, subjectId, project);
             } catch (Exception e) {
-                failed("unable to save new subject " + subjectId);
-                throw new ServerException("Unable to save new subject " + subjectId, e);
+                saveFailure = e;
             }
 
+            // The subject lock holds only within this node. When another node stores the subject first, this save
+            // fails or is applied to that node's subject, which has exactly this label, and the new ID is never stored.
+            if (saveFailure != null || XnatSubjectdata.getXnatSubjectdatasById(subjectId, user, false) == null) {
+                final XnatSubjectdata stored = XnatSubjectdata.GetSubjectByProjectIdentifier(project, idOrLabel, user, false);
+                if (stored == null || StringUtils.equals(stored.getId(), subjectId)) {
+                    failed("unable to save new subject " + subjectId);
+                    throw new ServerException("Unable to save new subject " + subjectId, saveFailure);
+                }
+                log.info("Subject {} in project {} was created as {} by another process, using it instead of {}", idOrLabel, project, stored.getId(), subjectId);
+                src.setSubjectId(stored.getId());
+                processing("matches existing subject " + idOrLabel);
+                return;
+            }
+
+            XDAT.triggerXftItemEvent(subject, CREATE);
+            log.info("Successfully create subject {} with ID {} in project {}", idOrLabel, subjectId, project);
             processing("Created new subject " + idOrLabel + " in project " + project + " with ID " + subjectId);
             src.setSubjectId(subjectId);
         } finally {
-            if (hasLock(token)) {
-                log.debug("Releasing lock token {} for subject {}", token, idOrLabel);
-                releaseSubjectLock(token);
-            }
-            notifyAll();
+            log.debug("Releasing lock token {} for subject {}", token, idOrLabel);
+            releaseSubjectLock(token);
         }
     }
 
@@ -886,16 +905,19 @@ public class PrearcSessionArchiver extends ArchiveStatusProducer implements Call
         return "subject:" + subject;
     }
 
-    private static synchronized boolean requestSubjectLock(final String token) {
-        if (hasLock(token)) {
-            return false;
+    /**
+     * Waits until no other archiver in this JVM holds the subject's token, then takes it.
+     */
+    private static synchronized void acquireSubjectLock(final String token) throws InterruptedException {
+        while (hasLock(token)) {
+            PrearcSessionArchiver.class.wait();
         }
         GLOBAL_LOCKS.add(token);
-        return true;
     }
 
     private static synchronized void releaseSubjectLock(final String token) {
         GLOBAL_LOCKS.remove(token);
+        PrearcSessionArchiver.class.notifyAll();
     }
 
     private static boolean hasLock(final String id) {

@@ -34,6 +34,16 @@ public class ModifyUser extends SecureAction {
 	static Logger logger = Logger.getLogger(ModifyUser.class);
 	public void doPerform(RunData data, Context context) throws Exception
 	{
+		// This action saves a user account from request parameters. It runs only from the administrator's user
+		// form, which is a POST and so carries a CSRF token.
+		if (refuseUnlessPost(data)) {
+			return;
+		}
+		// Users change their own password and email through ModifyPassword and ModifyEmail, which ask for the
+		// current password or a confirmation. Only an administrator edits accounts here.
+		if (refuseUnlessSiteAdmin(data)) {
+			return;
+		}
 		// TurbineUtils.OutputPassedParameters(data,context,this.getClass().getName());
 		// parameter specifying elementAliass and elementNames
 		String header = "ELEMENT_";

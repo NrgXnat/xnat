@@ -14,7 +14,11 @@ import java.sql.SQLException;
 
 /**
  * The Class AbstractXnatTask.
+ *
+ * @deprecated Extend {@link AbstractRunOnceTask}, which runs on one node per cycle and moves to another node when one
+ * goes down. Kept for plugins for now, and will be removed in a later release.
  */
+@Deprecated
 @Slf4j
 public abstract class AbstractXnatTask extends AbstractXnatRunnable implements XnatTaskI {
     /**

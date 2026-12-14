@@ -13,7 +13,7 @@
 <TABLE><TR><TH ALIGN="left">
 Primary $displayManager.getSingularDisplayNameForProject(): </TH><TD>
 #if($item.getProperty("project"))
-<INPUT ID="$item.getXSIType()/project" type="hidden" name="$item.getXSIType()/project" value="$item.getProperty("project")">
+<INPUT ID="$item.getXSIType()/project" type="hidden" name="$item.getXSIType()/project" value="#escapeCleanHTML($item.getProperty("project"))">
 #if($projectMap.get($item.getProperty("project")))
 $projectMap.get($item.getProperty("project"))
 #else
@@ -47,9 +47,9 @@ ERROR:  No $displayManager.getPluralDisplayNameForProject().toLowerCase() exist.
  ID in this $displayManager.getSingularDisplayNameForProject().toLowerCase():</label></TH>
  <TD>
  #if($item.getProperty("ID") && $item.getProperty("ID")!="" && $item.getProperty("label"))
- $!item.getProperty("label")<INPUT size="10" type="hidden" value="$!item.getProperty("label")" id="$item.getXSIType()/label" name="$item.getXSIType()/label" ONCHANGE="identifierChanged();"/>
+ $!item.getProperty("label")<INPUT size="10" type="hidden" value="#escapeCleanHTML($!item.getProperty("label"))" id="$item.getXSIType()/label" name="$item.getXSIType()/label" ONCHANGE="identifierChanged();"/>
  #else
- <INPUT size="10" type="text" value="$!item.getProperty("label")" id="$item.getXSIType()/label" name="$item.getXSIType()/label" ONCHANGE="identifierChanged();"/>
+ <INPUT size="10" type="text" value="#escapeCleanHTML($!item.getProperty("label"))" id="$item.getXSIType()/label" name="$item.getXSIType()/label" ONCHANGE="identifierChanged();"/>
  #end
  </TD>
  <TD></TD>

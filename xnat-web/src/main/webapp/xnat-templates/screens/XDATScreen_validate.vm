@@ -30,7 +30,7 @@
 				</TR>
 												<TR>
 					<TD align="left">Notes:					</TD>
-										<TD align="left"><textarea cols="40" rows="3" name="${item.getXSIType()}.validation.notes">$!item.getProperty("validation.notes")</textarea>					</TD>
+										<TD align="left"><textarea cols="40" rows="3" name="${item.getXSIType()}.validation.notes">#escapeCleanHTML($!item.getProperty("validation.notes"))</textarea>					</TD>
 				</TR>
 				</table>
 				#xdatEditProps($item "XDATScreen_validate.vm")

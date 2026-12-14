@@ -199,17 +199,24 @@ public class SnapshotResourceGeneratorImpl extends DicomImageRenderer implements
         }
         final CatDcmcatalogBean catalog = (CatDcmcatalogBean) catalogBean;
 
-        final List<CatDcmentryBean> entries = CatalogUtils.getEntriesByFilter(catalog, CatDcmentryBean.class::isInstance)
+        // An entry's file is used only if it is inside the scan's folder, as on the file routes, and by its path with
+        // its "." and ".." parts worked out, so the file that is read is the one that was checked.
+        final String                            scanFolder = dicomRootPath.toString();
+        final Function<CatDcmentryBean, String> toPath     =
+                entry -> CatalogUtils.getPathWithinCatalogFolder(scanFolder, new File(scanFolder, entry.getUri()).getAbsolutePath());
+
+        final List<CatDcmentryBean> listed  = CatalogUtils.getEntriesByFilter(catalog, CatDcmentryBean.class::isInstance)
                                                           .stream()
                                                           .map(CatDcmentryBean.class::cast)
                                                           .collect(Collectors.toList());
+        final List<CatDcmentryBean> entries = listed.stream().filter(entry -> toPath.apply(entry) != null).collect(Collectors.toList());
+        if (entries.size() < listed.size()) {
+            log.warn("The DICOM catalog for scan {} in session {} has {} entries whose files are outside the scan's folder {}. They are not used.", scanId, sessionId, listed.size() - entries.size(), scanFolder);
+        }
         if (entries.isEmpty()) {
             log.info("The DICOM catalog for scan {} in session {} lists no files, so there is nothing to render", scanId, sessionId);
             return markBroken(sessionId, scanId);
         }
-
-        final Function<CatDcmentryBean, String> toPath =
-                entry -> new File(dicomRootPath.toString(), entry.getUri()).getAbsolutePath();
 
         // The secondary catalog records neither an instance number nor a frame count -- CatalogBuilder skips
         // both in the branch that builds it -- so read whatever is missing off the objects, in one pass.

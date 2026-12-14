@@ -99,7 +99,14 @@ public class DefaultUserDataCacheService implements UserDataCache {
         if (path.isAbsolute()) {
             throw new IllegalArgumentException("The specified path is absolute, but must be relative: " + path.toString());
         }
-        final File    requested = getUserDataCache(userId).resolve(path).toFile();
+        // The path often comes from a request. It has to stay inside this user's own folder, and that is checked
+        // before anything below creates folders for it.
+        final File requested;
+        try {
+            requested = org.nrg.xft.utils.FileUtils.resolveWithin(getUserDataCache(userId).toFile(), path.toString());
+        } catch (org.nrg.xft.utils.UnsafePathException e) {
+            throw new IllegalArgumentException("The specified path leads outside of the user's cache folder.");
+        }
         final boolean asFolder  = ArrayUtils.contains(options, Options.Folder);
         if (requested.exists()) {
             if (requested.isDirectory()) {

@@ -81,6 +81,15 @@ public class PARResource extends SecureResource {
             } else {
                 try {
                     final UserI user = getUser();
+                    // Accepting or declining here acts for the caller: accepting adds the caller to the project's
+                    // group. So the request has to be an invitation, and it has to be addressed to the caller.
+                    // A user who asked for access themselves can see their request, but approving it belongs to
+                    // the project's owners.
+                    if (!par.isInvitation() || !StringUtils.equalsIgnoreCase(par.getEmail(), user.getEmail())) {
+                        getResponse().setStatus(Status.CLIENT_ERROR_FORBIDDEN, "Only the person an invitation was sent to can accept or decline it.");
+                        log.warn("User " + user.getLogin() + " tried to accept or decline PAR " + par.getRequestId() + ", which is not an invitation addressed to them.");
+                        return;
+                    }
                     if (getQueryVariable("accept") != null) {
                         par.process(user, true, getEventType(), getReason(), getComment());
                     } else if (getQueryVariable("decline") != null) {

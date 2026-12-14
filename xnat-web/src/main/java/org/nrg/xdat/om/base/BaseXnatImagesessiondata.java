@@ -2296,49 +2296,54 @@ public abstract class BaseXnatImagesessiondata extends AutoXnatImagesessiondata 
 //    }
 
     public boolean validateSubjectId(){
-        String subjectid = this.getSubjectId();
+        final String subjectid = this.getSubjectId();
         if (subjectid!=null){
-            subjectid=StringUtils.remove(subjectid, '\'');
-            String query = "SELECT ID FROM xnat_subjectdata WHERE ID='";
-            String login =null;
-            if (this.getUser()!=null){
-                login = this.getUser().getUsername();
-            }
-
             try {
-                final String idCOUNT= (String)PoolDBUtils.ReturnStatisticQuery(query + subjectid + "';", "id", this.getDBName(), login);
-                if (idCOUNT!=null){
+                if (lookUp("SELECT id FROM xnat_subjectdata WHERE id = :name", subjectid, null) != null) {
                     return true;
                 }
 
                 final String project = this.getProject();
                 if (project!=null){
                 	//CHECK by primary label
-                    query = "SELECT id FROM xnat_subjectdata WHERE label='" +
-                            subjectid +"' AND project='" + project + "';";
-                    String new_subjectid= (String)PoolDBUtils.ReturnStatisticQuery(query, "id", this.getDBName(), login);
+                    String new_subjectid = lookUp("SELECT id FROM xnat_subjectdata WHERE label = :name AND project = :project", subjectid, project);
                     if (new_subjectid!=null){
                         this.setSubjectId(new_subjectid);
                         return true;
                     }
 
                     //CHECK by secondary labels
-                    query = "SELECT subject_id FROM xnat_projectParticipant WHERE label='" +
-                            subjectid +"' AND project='" + project + "';";
-                    new_subjectid= (String)PoolDBUtils.ReturnStatisticQuery(query, "subject_id", this.getDBName(), login);
+                    new_subjectid = lookUp("SELECT subject_id FROM xnat_projectParticipant WHERE label = :name AND project = :project", subjectid, project);
                     if (new_subjectid!=null){
                         this.setSubjectId(new_subjectid);
                         return true;
                     }
                 }
-            } catch (SQLException e) {
-                logger.error("",e);
             } catch (Exception e) {
                 logger.error("",e);
             }
         }
 
         return false;
+    }
+
+    /**
+     * Runs one of the lookups in this class and returns the first value it finds. The name and the project are bound: they
+     * are read from the document being imported.
+     *
+     * @param sql     The query, with the parameters <b>:name</b> and, if it has one, <b>:project</b>.
+     * @param name    The ID or label to look for.
+     * @param project The project, or null for a query that has no project.
+     *
+     * @return The first value found, or null if there is none.
+     */
+    private static String lookUp(final String sql, final String name, final String project) {
+        final org.springframework.jdbc.core.namedparam.MapSqlParameterSource parameters = new org.springframework.jdbc.core.namedparam.MapSqlParameterSource("name", name);
+        if (project != null) {
+            parameters.addValue("project", project);
+        }
+        final List<String> found = XDAT.getNamedParameterJdbcTemplate().queryForList(sql, parameters, String.class);
+        return found.isEmpty() ? null : found.get(0);
     }
 
     public List<String> getSessionReadableScanStats() {
@@ -2348,7 +2353,7 @@ public abstract class BaseXnatImagesessiondata extends AutoXnatImagesessiondata 
     public String getFormattedSessionReadableScanStats(){
         List<String> stats = this.getSessionReadableScanStats();
         if (stats.size() == 1) {
-            return stats.getFirst();
+            return org.nrg.xdat.turbine.utils.TurbineUtils.escapeHtmlText(stats.getFirst());
         } else {
             return BaseXnatImagescandata.getListAsTipText(stats);
         }

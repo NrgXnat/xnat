@@ -15,6 +15,8 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.text.StringSubstitutor;
 import org.nrg.xapi.rest.aspects.XapiRequestMappingAspect;
 import org.nrg.xdat.preferences.SiteConfigPreferences;
+import org.nrg.xdat.security.helpers.Roles;
+import org.nrg.xft.security.UserI;
 import org.nrg.xnat.security.XnatLogoutSuccessHandler;
 import org.nrg.xnat.services.XnatAppInfo;
 import org.springframework.beans.BeansException;
@@ -39,7 +41,6 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 
-import static org.nrg.xdat.security.helpers.Users.ROLE_ADMIN;
 import static org.nrg.xdat.security.helpers.Users.ROLE_USER;
 
 /**
@@ -125,6 +126,19 @@ public class UpdateSecurityFilterHandlerMethod extends AbstractXnatPreferenceHan
         updateSecurityFilter();
     }
 
+    /**
+     * Indicates whether the principal of the current request is a site administrator. The rule for the administrative
+     * URLs calls this method on every request. It reads the role tables through {@link Roles#isSiteAdmin(UserI)},
+     * because the authority list stored in the session is copied at sign-in and doesn't follow later role changes.
+     *
+     * @param principal The principal of the request's authentication object. Anonymous requests have a string here.
+     *
+     * @return Returns true if the principal is a non-guest user who holds the site administrator role now.
+     */
+    public static boolean isSiteAdmin(final Object principal) {
+        return principal instanceof UserI user && !user.isGuest() && Roles.isSiteAdmin(user);
+    }
+
     private void updateSecurityFilter() {
         if (_interceptor != null) {
             log.info("Building a security metadata map from the system configuration and settings.");
@@ -183,7 +197,7 @@ public class UpdateSecurityFilterHandlerMethod extends AbstractXnatPreferenceHan
     private static final String PERMIT_ALL          = "permitAll";
     private static final String DEFAULT_PATTERN     = "/**";
     private static final String SECURITY_EXPRESSION = "hasRole('${ROLE}')";
-    private static final String ADMIN_EXPRESSION    = StringSubstitutor.replace(SECURITY_EXPRESSION, ImmutableMap.of("ROLE", ROLE_ADMIN));
+    private static final String ADMIN_EXPRESSION    = "T(" + UpdateSecurityFilterHandlerMethod.class.getName() + ").isSiteAdmin(principal)";
     private static final String DEFAULT_EXPRESSION  = StringSubstitutor.replace(SECURITY_EXPRESSION, ImmutableMap.of("ROLE", ROLE_USER));
     private static final String SECURITY_CHANNEL    = "securityChannel";
     private static final String REQUIRE_LOGIN       = "requireLogin";

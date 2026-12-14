@@ -2,7 +2,7 @@ package org.nrg.xnat.archive.tasks;
 
 import lombok.extern.slf4j.Slf4j;
 import javax.validation.constraints.NotNull;
-import org.nrg.framework.task.services.XnatTaskService;
+import org.nrg.framework.node.NodeLockService;
 import org.nrg.xdat.preferences.SiteConfigPreferences;
 import org.nrg.xdat.security.user.XnatUserProvider;
 import org.nrg.xnat.archive.services.DirectArchiveSessionService;
@@ -22,12 +22,12 @@ public class TriggerDirectArchiveRequestsHandlerMethod extends SessionXmlRebuild
     public TriggerDirectArchiveRequestsHandlerMethod(final DirectArchiveSessionService directArchiveSessionService,
                                                      final SiteConfigPreferences preferences,
                                                      final ThreadPoolTaskScheduler scheduler,
-                                                     final XnatTaskService taskService,
+                                                     final NodeLockService nodeLockService,
                                                      final JmsTemplate jmsTemplate,
                                                      final XnatUserProvider primaryAdminUserProvider,
                                                      final XnatAppInfo appInfo,
                                                      final JdbcTemplate jdbcTemplate) {
-        super(preferences, scheduler, taskService, jmsTemplate, primaryAdminUserProvider, appInfo, jdbcTemplate);
+        super(preferences, scheduler, nodeLockService, jmsTemplate, primaryAdminUserProvider, appInfo, jdbcTemplate);
         this.directArchiveSessionService = directArchiveSessionService;
     }
 
@@ -35,7 +35,7 @@ public class TriggerDirectArchiveRequestsHandlerMethod extends SessionXmlRebuild
     @NotNull
     protected TriggerDirectArchiveRequests getTask() {
         return new TriggerDirectArchiveRequests(directArchiveSessionService,
-                getTaskService(), getAppInfo(), getJdbcTemplate());
+                getNodeLockService(), getAppInfo(), getJdbcTemplate(), getCycle());
     }
 
     private final DirectArchiveSessionService directArchiveSessionService;

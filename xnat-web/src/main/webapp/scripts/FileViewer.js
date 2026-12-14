@@ -13,6 +13,39 @@
 
 var XNAT = getObject(XNAT);
 
+// Everything this viewer shows is stored data: resource labels, formats, contents, tags, file names and scan types.
+// The tree is put together as HTML text, so each of those values is escaped for the place it is written to.
+
+/**
+ * Makes a stored value safe to write as text in HTML, between tags or inside a quoted attribute. A value saved from
+ * a form is stored with its entities encoded, so those are decoded first and the user sees what was typed.
+ */
+function fvText(value){
+	var text = (value === undefined || value === null) ? '' : String(value);
+	text = text.replace(/&(amp|lt|gt|quot|apos|#39|#x27);/gi, function(match, name){
+		switch (name.toLowerCase()) {
+			case 'amp': return '&';
+			case 'lt': return '<';
+			case 'gt': return '>';
+			case 'quot': return '"';
+			default: return "'";
+		}
+	});
+	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/**
+ * Makes a value safe to write between quotes in a script that is itself the value of an HTML attribute, as in
+ * onclick="f('...')". Every character that could end the string, the script or the attribute is written as a
+ * \uXXXX escape, which is plain text to the HTML parser and the original character to the script.
+ */
+function fvJs(value){
+	var text = (value === undefined || value === null) ? '' : String(value);
+	return text.replace(/[^A-Za-z0-9 _.,:;!?@#$%*+~()\[\]{}|\/-]/g, function(character){
+		return '\\u' + ('0000' + character.charCodeAt(0).toString(16)).slice(-4);
+	});
+}
+
 function FileViewer(_obj){
 	this.loading=0;
 	this.requestRender=false;
@@ -135,7 +168,7 @@ function FileViewer(_obj){
             cache: false, // Turn off caching for IE
             scope: this
         };
-        XNAT.ui.dialog.static.wait("Deleting '" + container.item.file_name + "'",{id: "file"});
+        XNAT.ui.dialog.static.wait("Deleting '" + fvText(container.item.file_name) + "'",{id: "file"});
         var params = "";
         params += "event_reason=" + event_reason;
         params += "&event_type=WEB_FORM";
@@ -209,7 +242,7 @@ function FileViewer(_obj){
             scope: this
         };
 
-        XNAT.ui.dialog.static.wait("Deleting resource '" + container.item.reconId +"'",{id:"file"});
+        XNAT.ui.dialog.static.wait("Deleting resource '" + fvText(container.item.reconId) +"'",{id:"file"});
 
 	   var params="";
 	   params+="event_reason="+event_reason;
@@ -288,7 +321,7 @@ function FileViewer(_obj){
 
        window.viewer.requiresRefresh = true;
 
-		XNAT.ui.dialog.static.wait("Deleting folder '" + container.item.file_name +"'",{id:"file"});
+		XNAT.ui.dialog.static.wait("Deleting folder '" + fvText(container.item.file_name) +"'",{id:"file"});
 		var params="";
 		params+="event_reason="+event_reason;
 		params+="&event_type=WEB_FORM";
@@ -429,7 +462,7 @@ function FileViewer(_obj){
 						cat.uri=this.obj.uri + "/resources/" + cat.xnat_abstractresource_id;
 						cat.canEdit=this.obj.canEdit;
 						cat.canDelete=this.obj.canDelete;
-						catNode=new YAHOO.widget.CatalogNode({label: lbl}, parent,cat);
+						catNode=new YAHOO.widget.CatalogNode({label: fvText(lbl)}, parent,cat);
 						this.catalogClickers.push(catNode);
 					}
 				}
@@ -438,7 +471,7 @@ function FileViewer(_obj){
 					var catName=this.obj.categories.ids[cC];
 					if(this.obj.categories[catName].length>0){
 
-						var parent = new YAHOO.widget.TaskNode({label: catName, expanded: true,checked:true}, root);
+						var parent = new YAHOO.widget.TaskNode({label: fvText(catName), expanded: true,checked:true}, root);
 						parent.labelStyle = "icon-cf";
 
 						var scans=this.obj.categories[catName];
@@ -447,9 +480,9 @@ function FileViewer(_obj){
 							var scanNode=null;
 							if(scan.cats!=null && scan.cats!=undefined && scan.cats.length>0){
 
-								var l = (scan.label!=undefined)?scan.label:scan.id;
-								if(parent.label == "reconstructions"){
-									l +="&nbsp;&nbsp;<a onclick=\"window.viewer.removeReconstruction({reconId:'" + scan.id + "'});\" style=\"color: #900\"><i class=\"fa fa-trash-o\" title=\"Delete\"></i></a>";
+								var l = fvText((scan.label!=undefined)?scan.label:scan.id);
+								if(catName == "reconstructions"){
+									l +="&nbsp;&nbsp;<a onclick=\"window.viewer.removeReconstruction({reconId:'" + fvJs(scan.id) + "'});\" style=\"color: #900\"><i class=\"fa fa-trash-o\" title=\"Delete\"></i></a>";
 								}
 								var scanNode=new YAHOO.widget.TaskNode({label:l, expanded: true,checked:true}, parent);
 								scanNode.labelStyle = "icon-cf";
@@ -459,12 +492,12 @@ function FileViewer(_obj){
 									cat.uri=this.obj.uri + "/" + catName+ "/" + scan.id + "/resources/" + cat.xnat_abstractresource_id;
 									cat.canEdit=this.obj.canEdit;
 									cat.canDelete=this.obj.canDelete;
-									catNode=new YAHOO.widget.CatalogNode({label: (cat.label!="")?cat.label:"NO LABEL"}, scanNode,cat);
+									catNode=new YAHOO.widget.CatalogNode({label: fvText((cat.label!="")?cat.label:"NO LABEL")}, scanNode,cat);
 									this.catalogClickers.push(catNode);
 
 								}
 							}else{
-								scanNode=new YAHOO.widget.TextNode({label:(scan.label!=undefined)?scan.label:scan.id, expanded: false}, parent);
+								scanNode=new YAHOO.widget.TextNode({label:fvText((scan.label!=undefined)?scan.label:scan.id), expanded: false}, parent);
 							}
 						}
 						scans=null;
@@ -986,21 +1019,21 @@ YAHOO.extend(YAHOO.widget.CatalogNode, YAHOO.widget.TaskNode, {
 		}
 
 		if(cat.file_count!=undefined && cat.file_count!=null){
-		  this.label+="&nbsp;&nbsp;" + cat.file_count + " files, "+ size_format(cat.file_size);
+		  this.label+="&nbsp;&nbsp;" + fvText(cat.file_count) + " files, "+ size_format(cat.file_size);
 		}else{
 		  this.label+="&nbsp;&nbsp;" + size_format(cat.file_size);
 		}
 		if(this.cat.format!=""){
-		   this.label +="&nbsp;"+ this.cat.format +"";
+		   this.label +="&nbsp;"+ fvText(this.cat.format) +"";
 		}
 		if(this.cat.content!=""){
-		   this.label +="&nbsp;"+ this.cat.content +"";
+		   this.label +="&nbsp;"+ fvText(this.cat.content) +"";
 		}
 		if(this.cat.tags!=""){
-		   this.label +="&nbsp;("+ this.cat.tags +")";
+		   this.label +="&nbsp;("+ fvText(this.cat.tags) +")";
 		}
 		if(this.cat.canDelete)
-			this.label +="&nbsp;&nbsp;<a onclick=\"window.viewer.removeCatalog({file_name:'" + cat.label +"',uri:'" + this.cat.uri + "',id:'" + cat.xnat_abstractresource_id + "'});\" style=\"color: #900\"><i class=\"fa fa-trash-o\" title=\"Delete\"></i></a>";
+			this.label +="&nbsp;&nbsp;<a onclick=\"window.viewer.removeCatalog({file_name:'" + fvJs(cat.label) +"',uri:'" + fvJs(this.cat.uri) + "',id:'" + fvJs(cat.xnat_abstractresource_id) + "'});\" style=\"color: #900\"><i class=\"fa fa-trash-o\" title=\"Delete\"></i></a>";
 	},
     renderFiles:function(){
 
@@ -1022,31 +1055,33 @@ YAHOO.extend(YAHOO.widget.CatalogNode, YAHOO.widget.TaskNode, {
                     if (file.Name) {
                         filename = file.Name;
                     }
+                    // Escaped before the soft hyphens go in: an escaped name holds no dot and no underscore of its own.
+                    filename=fvText(filename);
                     filename=filename.split(".").join(".&shy;");
                     filename=filename.split("_").join("_&shy;");
-                    var _html = window.viewer.obj.allowDownload ? "<a target='_blank' onclick=\"location.href='" +serverRoot + file.URI + "';\">" + filename + "</a>" : filename;
+                    var _html = window.viewer.obj.allowDownload ? "<a target='_blank' onclick=\"location.href='" + fvJs(serverRoot + file.URI) + "';\">" + filename + "</a>" : filename;
                     if(this.cat.label=="DICOM"){
-                        _html +="&nbsp; <a  onclick=\"window.open('" +serverRoot + file.URI + "?format=image/jpeg');return false;\">Image</a>";
+                        _html +="&nbsp; <a  onclick=\"window.open('" + fvJs(serverRoot + file.URI + "?format=image/jpeg") + "');return false;\">Image</a>";
 
                         if(XNAT.data.context.isImageSession && XNAT.data.context.projectID!=undefined &&
                             XNAT.data.context.subjectID!=undefined &&
                             XNAT.data.context.ID!=undefined){
-                            _html +="&nbsp; <a href='#' onclick=\"XNAT.app.showTags('" + this.cat.cat_id + "','" + path +"');return false;\">Tags</a>";
+                            _html +="&nbsp; <a href='#' onclick=\"XNAT.app.showTags('" + fvJs(this.cat.cat_id) + "','" + fvJs(path) +"');return false;\">Tags</a>";
                         }
                     }
                     if(file.file_format!=""){
-                        _html +=" "+ file.file_format +"";
+                        _html +=" "+ fvText(file.file_format) +"";
                     }
                     if(file.file_content!=""){
-                        _html +=" "+ file.file_content +"";
+                        _html +=" "+ fvText(file.file_content) +"";
                     }
                     if(file.file_tags!=""){
-                        _html +=" ("+ file.file_tags +")";
+                        _html +=" ("+ fvText(file.file_tags) +")";
                     }
                     _html +="&nbsp; "+size_format(size) +"";
 
                     if(this.cat.canDelete)
-                        _html +="&nbsp; <a onclick=\"window.viewer.removeFile({file_name:'" + path +"',uri:'" + serverRoot + file.URI + "'});\" style=\"color: #900\"><i class=\"fa fa-trash-o\" title=\"Delete\"></i></a>";
+                        _html +="&nbsp; <a onclick=\"window.viewer.removeFile({file_name:'" + fvJs(path) +"',uri:'" + fvJs(serverRoot + file.URI) + "'});\" style=\"color: #900\"><i class=\"fa fa-trash-o\" title=\"Delete\"></i></a>";
 
                     fileNode=new YAHOO.widget.HTMLNode({html: _html, expanded: false}, fileNode);
                     fileNode.labelStyle = "icon-f";
@@ -1069,19 +1104,19 @@ YAHOO.extend(YAHOO.widget.CatalogNode, YAHOO.widget.TaskNode, {
                             newPath = newPath + "/" + splitPath[np];
                         }
                         newPath = newPath + '/*';
-                        var _lbl="<td><a target='_blank' onclick=\"location.href='" +serverRoot + newPath + "?format=zip';\">" + splitPath[sp] + "</a>"
+                        var _lbl="<td><a target='_blank' onclick=\"location.href='" + fvJs(serverRoot + newPath + "?format=zip") + "';\">" + fvText(splitPath[sp]) + "</a>"
                         if(file.file_format!=""){
-                            _lbl +="&nbsp;"+ file.file_format +"";
+                            _lbl +="&nbsp;"+ fvText(file.file_format) +"";
                         }
                         if(file.file_content!=""){
-                            _lbl +="&nbsp;"+ file.file_content +"";
+                            _lbl +="&nbsp;"+ fvText(file.file_content) +"";
                         }
                         if(file.file_tags!=""){
-                            _lbl +="&nbsp;("+ file.file_tags +")";
+                            _lbl +="&nbsp;("+ fvText(file.file_tags) +")";
                         }
 
                         if(this.cat.canDelete)
-                            _lbl +="&nbsp;&nbsp;<a onclick=\"window.viewer.removeFile({file_name:'" + path +"',uri:'" + serverRoot + newPath + "'});\" style=\"color: #900\"><i class=\"fa fa-trash-o\" title=\"Delete\"></i></a>";
+                            _lbl +="&nbsp;&nbsp;<a onclick=\"window.viewer.removeFile({file_name:'" + fvJs(path) +"',uri:'" + fvJs(serverRoot + newPath) + "'});\" style=\"color: #900\"><i class=\"fa fa-trash-o\" title=\"Delete\"></i></a>";
 						_lbl += "</td>";
 
 
@@ -1855,7 +1890,7 @@ XNAT.app._uploadFile=function(arg1,arg2,container){
 		const options = {width: 600, height: 400};
 		let reasons = responseText.match(/\<h3\>.*\<\/h3\>/g);
 		if (reasons && reasons[0]) {
-			reasons = reasons[0].replace(/\<\/?h3\>/g, "").replace(/[\n\r]/g, "<br>");
+			reasons = fvText(reasons[0].replace(/\<\/?h3\>/g, "")).replace(/[\n\r]/g, "<br>");
 			xmodal.message('Add Folder Error', "Failed to upload files.<br><br>" + reasons, "OK", options);
 		} else {
 			xmodal.message('Add Folder Error', "Failed to upload files.<br><br>" + responseText, "OK", options);
@@ -1877,7 +1912,7 @@ XNAT.app._uploadFile=function(arg1,arg2,container){
                         opt.height = 400;
                         opt.content = "The following files were not uploaded because they already exist on the server:<br><ul>";
                         for (var index = 0; index < parsedResponse.duplicates.length; index++) {
-                            opt.content += "<li>" + parsedResponse.duplicates[index] + "</li>";
+                            opt.content += "<li>" + fvText(parsedResponse.duplicates[index]) + "</li>";
                         }
                         opt.content += "</ul>";
                         opt.title = 'File Viewer';
@@ -1937,7 +1972,7 @@ XNAT.app._addFolder = function (arg1, arg2, container) {
                 if(obj1.responseText){ // Fixes XNAT-2989
                     var reasons = obj1.responseText.match(/\<h3\>(.*[\n\r])+\<\/h3\>/g);
                     if(reasons && reasons[0]){
-                        reasons = "<br><br>" + reasons[0].replace(/\<\/?h3\>/g,"").replace(/[\n\r]/g,"<br>");
+                        reasons = "<br><br>" + fvText(reasons[0].replace(/\<\/?h3\>/g,"")).replace(/[\n\r]/g,"<br>");
                         options = {width: 600, height: 400};
                     }else{
                         reasons = "";

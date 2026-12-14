@@ -1100,10 +1100,9 @@ public class PrearcUtils {
                .map(XnatResourcecatalog.class::cast)
                .forEach(catalog -> {
                    try {
-                       CatalogUtils.CatalogData catalogData = CatalogUtils.CatalogData.getOrCreate(fixedRootPath, catalog, project.getId());
-                       if (CatalogUtils.formalizeCatalog(catalogData.catBean, catalogData.catPath, catalogData.project, c.getUser(), c, checksums, false)) {
-                           CatalogUtils.writeCatalogToFile(catalogData, checksums);
-                       }
+                       // read, formalize and write under one exclusive lock rather than a read lock then a write lock
+                       CatalogUtils.updateCatalog(fixedRootPath, catalog, project.getId(), checksums,
+                               catalogData -> CatalogUtils.formalizeCatalog(catalogData.catBean, catalogData.catPath, catalogData.project, c.getUser(), c, checksums, false));
                    } catch (Exception e) {
                        log.error("An error occurred trying to write catalog data for {}", catalog.getUri(), e);
                    }
@@ -1395,6 +1394,42 @@ public class PrearcUtils {
             return false;
         }
 
+        return sendQueuedRequest(request, originalStatus, overrideLock);
+    }
+
+    /**
+     * As {@link #queuePrearchiveOperation(PrearchiveOperationRequest)}, which refuses a session that is already queued
+     * or locked, but the session is queued only if its status is still the one in the request's session data, checked
+     * and changed in one statement. Of several callers racing to queue the same session, such as the session XML
+     * rebuilders on two nodes, only one queues it.
+     *
+     * @param request The request to be queued.
+     *
+     * @return true if the operation was queued, false if the session was already queued or locked or its status had
+     *         changed.
+     *
+     * @throws Exception When an error occurs setting the prearchive session status or sending the JMS request.
+     */
+    public static boolean queuePrearchiveOperationIfUnchanged(final PrearchiveOperationRequest request) throws Exception {
+        final SessionData  sessionData    = request.getSessionData();
+        final Operation    operation      = request.getOperation();
+        final PrearcStatus originalStatus = sessionData.getStatus();
+        if (originalStatus == null || originalStatus.toString().startsWith(PREFIX_QUEUED) || PrearcLockRecovery.isLockedStatus(originalStatus)) {
+            log.warn("Session {} has status {}, which is unknown, already queued, or in process; not queuing {}",
+                    sessionData.getSessionDataTriple(), originalStatus, operation);
+            return false;
+        }
+        if (!PrearcDatabase.setStatusIfCurrent(sessionData, originalStatus, operation.getQueuedStatus())) {
+            log.info("Session {} is no longer {}, so something else has queued or changed it; not queuing {}",
+                    sessionData.getSessionDataTriple(), originalStatus, operation);
+            return false;
+        }
+        return sendQueuedRequest(request, originalStatus, false);
+    }
+
+    private static boolean sendQueuedRequest(final PrearchiveOperationRequest request, final PrearcStatus originalStatus, final boolean overrideLock) throws Exception {
+        final SessionData sessionData = request.getSessionData();
+        final Operation   operation   = request.getOperation();
         try {
             XDAT.sendJmsRequest(request);
             return true;

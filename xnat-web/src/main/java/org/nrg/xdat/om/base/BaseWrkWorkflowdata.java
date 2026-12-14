@@ -449,16 +449,27 @@ public class BaseWrkWorkflowdata extends AutoWrkWorkflowdata implements Persiste
 	private static List<String> fromError=Arrays.asList(FAILED,FAILED_DISMISSED,ERROR);
 	private static List<String> locked=Arrays.asList(COMPLETE,FAILED_DISMISSED);
 	
+	/**
+	 * Gives a launch time as the lookup below compares it: to the millisecond.
+	 */
+	static java.sql.Timestamp launchTimeToTheMillisecond(final java.util.Date launchTime) {
+		return new java.sql.Timestamp(launchTime.getTime());
+	}
+
 	@Override
 	public void preSave() throws Exception {
 		super.preSave();
-		
+
 		if(requiresEnhancedSecurity()){
 			final XFTTable t;
 			if(this.getWrkWorkflowdataId()!=null){
 				t=XFTTable.Execute("SELECT UPPER(wrk.status), login, externalid, id FROM wrk_workflowdata wrk LEFT JOIN wrk_workflowData_meta_data meta ON wrk.workflowData_info=meta.meta_data_id LEFT JOIN xdat_user u ON meta.insert_user_xdat_user_id=u.xdat_user_id WHERE wrk_workflowdata_id=%1s;".formatted(this.getWrkWorkflowdataId()), null, null);
 			}else if(this.getId()!=null && this.getPipelineName()!=null && this.getLaunchTime()!=null){
-				t=XFTTable.Execute("SELECT UPPER(wrk.status), login, externalid, id FROM wrk_workflowdata wrk LEFT JOIN wrk_workflowData_meta_data meta ON wrk.workflowData_info=meta.meta_data_id LEFT JOIN xdat_user u ON meta.insert_user_xdat_user_id=u.xdat_user_id WHERE pipeline_name='%1s' AND id='%2s' AND launch_time='%3s';".formatted(this.getPipelineName(), this.getId(), (new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS")).format(this.getLaunchTimeDate())), null, null);
+				t=XFTTable.ExecutePS("SELECT UPPER(wrk.status), login, externalid, id FROM wrk_workflowdata wrk LEFT JOIN wrk_workflowData_meta_data meta ON wrk.workflowData_info=meta.meta_data_id LEFT JOIN xdat_user u ON meta.insert_user_xdat_user_id=u.xdat_user_id WHERE pipeline_name = ? AND id = ? AND launch_time = ?",
+						// Bound: the pipeline name and the ID come from the body of the request.
+						new org.nrg.xft.search.SQLClause.ParamValue(getPipelineName(), java.sql.Types.VARCHAR),
+						new org.nrg.xft.search.SQLClause.ParamValue(getId(), java.sql.Types.VARCHAR),
+						new org.nrg.xft.search.SQLClause.ParamValue(launchTimeToTheMillisecond(getLaunchTimeDate()), java.sql.Types.TIMESTAMP));
 			}else{
 				throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST,"Missing required fields");
 			}

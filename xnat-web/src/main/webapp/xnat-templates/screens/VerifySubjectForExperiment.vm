@@ -49,7 +49,7 @@ $page.addAttribute("onLoad", "document.form1.participant.focus();")
 	<tr>
 		<td></td>
 		<td>
-		<INPUT type="hidden" name="part_id" value="$item.getProperty("xnat:subjectData.ID")"/>
+		<INPUT type="hidden" name="part_id" value="#escapeCleanHTML($item.getProperty("xnat:subjectData.ID"))"/>
 		<INPUT type="hidden" name="tag" value="$!tag"/>
 				<input type="button" name="Cancel" value="Back" ONCLICK="javascript:history.go(-1)"/>&nbsp;&nbsp;<input type="submit" name="eventSubmit_doSetup" value="Submit"/>
 		</td>

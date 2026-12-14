@@ -17,7 +17,9 @@ import org.nrg.xft.XFTItem;
 import org.nrg.xft.XFTTable;
 import org.nrg.xft.event.persist.PersistentWorkflowI;
 import org.nrg.xft.event.persist.PersistentWorkflowUtils;
+import org.nrg.xft.exception.DBPoolException;
 import org.nrg.xft.search.CriteriaCollection;
+import org.nrg.xft.search.SQLClause;
 import org.nrg.xft.security.UserI;
 import org.nrg.xnat.restlet.XnatRestlet;
 import org.nrg.xnat.restlet.resources.SecureResource;
@@ -31,9 +33,13 @@ import org.restlet.resource.Variant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.sql.SQLException;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Hashtable;
+import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 @XnatRestlet({"/services/workflows","/services/workflows/{PIPELINE_NAME}","/services/workflows/workflowid/{WORKFLOW_PRIMARY_KEY}"})
 public class WorkflowsRestlet extends SecureResource {
@@ -80,9 +86,25 @@ public class WorkflowsRestlet extends SecureResource {
 		MediaType mt = overrideVariant(variant);
 		final UserI user = getUser();
 		if (workflow_primary_key != null) {
-			PersistentWorkflowI wrkFlow = PersistentWorkflowUtils.getWorkflowByEventId(user, Integer.parseInt(workflow_primary_key));
+			final PersistentWorkflowI wrkFlow;
+			try {
+				wrkFlow = PersistentWorkflowUtils.getWorkflowByEventId(user, Integer.parseInt(workflow_primary_key));
+			} catch (NumberFormatException e) {
+				getResponse().setStatus(Status.CLIENT_ERROR_NOT_FOUND, "Unable to find the workflow entry.");
+				return null;
+			}
+			if (wrkFlow == null) {
+				getResponse().setStatus(Status.CLIENT_ERROR_NOT_FOUND, "Unable to find the workflow entry.");
+				return null;
+			}
 			return representItem(((WrkWorkflowdata)wrkFlow).getItem(),mt);
 		}else {
+			// Every query below filters on the pipeline name and is not valid SQL without one.
+			if (pipelineList == null || pipelineList.length == 0) {
+				getResponse().setStatus(Status.CLIENT_ERROR_NOT_FOUND, "Unable to find workflow entry with pipeline_name " + pipeline_name);
+				return null;
+			}
+
 			XnatExperimentdata expt = null;
 			if(xnat_id != null){
 				expt=XnatExperimentdata.getXnatExperimentdatasById(xnat_id, user, false);
@@ -96,29 +118,31 @@ public class WorkflowsRestlet extends SecureResource {
 			if(expt!=null){
 			   try {
 				   if (hasWorkFlowParamsFilter()) {
-					   String query = "select s.label,e.label,w.id,w.externalid,w.pipeline_name, w.launch_time,w.jobid,w.status,w.current_step_launch_time, w.current_step_id from wrk_workflowdata w ";
-					   query +=	" LEFT JOIN xnat_experimentdata e ON e.id=w.id";
-					   query +=	" LEFT JOIN xnat_subjectassessordata sa ON sa.id=e.id";
-					   query +=	" LEFT JOIN xnat_subjectdata s ON sa.subject_id=s.id";
-					   query +=	" LEFT JOIN wrk_abstractexecutionenvironment wa ON wa.wrk_abstractexecutionenvironment_id = w.executionenvironment_wrk_abstractexecutionenvironment_id ";
-					   query += " LEFT JOIN wrk_xnatexecutionenvironment x ON wa.wrk_abstractexecutionenvironment_id = x.wrk_abstractexecutionenvironment_id";
-					   query += " LEFT JOIN wrk_xnatexecutionenvironment_parameter xp ON xp.parameters_parameter_wrk_xnatex_wrk_abstractexecutionenvironmen = x.wrk_abstractexecutionenvironment_id";
-					   query += " where w.id='" +expt.getId() +"'"; 
-					   query += "and " + addPipelineFilter("w");
+					   final Query query = new Query();
+					   query.append("select s.label,e.label,w.id,w.externalid,w.pipeline_name, w.launch_time,w.jobid,w.status,w.current_step_launch_time, w.current_step_id from wrk_workflowdata w ");
+					   query.append(" LEFT JOIN xnat_experimentdata e ON e.id=w.id");
+					   query.append(" LEFT JOIN xnat_subjectassessordata sa ON sa.id=e.id");
+					   query.append(" LEFT JOIN xnat_subjectdata s ON sa.subject_id=s.id");
+					   query.append(" LEFT JOIN wrk_abstractexecutionenvironment wa ON wa.wrk_abstractexecutionenvironment_id = w.executionenvironment_wrk_abstractexecutionenvironment_id ");
+					   query.append(" LEFT JOIN wrk_xnatexecutionenvironment x ON wa.wrk_abstractexecutionenvironment_id = x.wrk_abstractexecutionenvironment_id");
+					   query.append(" LEFT JOIN wrk_xnatexecutionenvironment_parameter xp ON xp.parameters_parameter_wrk_xnatex_wrk_abstractexecutionenvironmen = x.wrk_abstractexecutionenvironment_id");
+					   query.append(" where w.id=").bind(expt.getId());
+					   query.append(" and ");
+					   addPipelineFilter(query, "w");
 					   if (status != null) {
-						   query += " and status = '" + status + "'"; 
+						   query.append(" and status = ").bind(status);
 					   }
-					   query += addWorkflowParamsConstraints();
-					   query += " ORDER BY e.label, launch_time DESC ";
+					   addWorkflowParamsConstraints(query);
+					   query.append(" ORDER BY e.label, launch_time DESC ");
 					   if (display.equalsIgnoreCase(DISPLAY_LATEST)) {
-						   query += " LIMIT 1 ";
+						   query.append(" LIMIT 1 ");
 					   }
-					   _log.debug(query);
+					   _log.debug(query.toString());
 				       
 				       
 					   mt = overrideVariant(variant);
 				       
-					   XFTTable table=XFTTable.Execute(query, user.getDBName(), userName);
+					   XFTTable table=query.execute();
 					   if (table.size()==1 && table.hasMoreRows()) {
 						   ArrayList<Hashtable> tableToList = table.toArrayListOfHashtables();
                            @SuppressWarnings("unchecked")
@@ -156,22 +180,24 @@ public class WorkflowsRestlet extends SecureResource {
 					return null;
 			   }
 			}else {
-				   String query = "select s.label,e.label,w.id,w.externalid,w.pipeline_name, w.launch_time,w.jobid,w.status,w.current_step_launch_time, w.current_step_id ";
+				   final Query query = new Query();
+				   query.append("select s.label,e.label,w.id,w.externalid,w.pipeline_name, w.launch_time,w.jobid,w.status,w.current_step_launch_time, w.current_step_id ");
 				   boolean hasWorkFlowParamsFilter = hasWorkFlowParamsFilter();
 				   boolean hasParamColumns = hasParamColumns();
 				   if (hasWorkFlowParamsFilter) {
-					   query += ", xp.name, xp.parameter ";
-					   query +=	" from wrk_workflowdata w ";
-					   query +=	" LEFT JOIN xnat_experimentdata e ON e.id=w.id";
-					   query +=	" LEFT JOIN xnat_subjectassessordata sa ON sa.id=e.id";
-					   query +=	" LEFT JOIN xnat_subjectdata s ON sa.subject_id=s.id";
-					   query +=	" LEFT JOIN wrk_abstractexecutionenvironment wa ON wa.wrk_abstractexecutionenvironment_id = w.executionenvironment_wrk_abstractexecutionenvironment_id ";
-					   query += " LEFT JOIN wrk_xnatexecutionenvironment x ON wa.wrk_abstractexecutionenvironment_id = x.wrk_abstractexecutionenvironment_id";
-					   query += " LEFT JOIN wrk_xnatexecutionenvironment_parameter xp ON xp.parameters_parameter_wrk_xnatex_wrk_abstractexecutionenvironmen = x.wrk_abstractexecutionenvironment_id";
-					   query += " where " +addPipelineFilter("w");
+					   query.append(", xp.name, xp.parameter ");
+					   query.append(" from wrk_workflowdata w ");
+					   query.append(" LEFT JOIN xnat_experimentdata e ON e.id=w.id");
+					   query.append(" LEFT JOIN xnat_subjectassessordata sa ON sa.id=e.id");
+					   query.append(" LEFT JOIN xnat_subjectdata s ON sa.subject_id=s.id");
+					   query.append(" LEFT JOIN wrk_abstractexecutionenvironment wa ON wa.wrk_abstractexecutionenvironment_id = w.executionenvironment_wrk_abstractexecutionenvironment_id ");
+					   query.append(" LEFT JOIN wrk_xnatexecutionenvironment x ON wa.wrk_abstractexecutionenvironment_id = x.wrk_abstractexecutionenvironment_id");
+					   query.append(" LEFT JOIN wrk_xnatexecutionenvironment_parameter xp ON xp.parameters_parameter_wrk_xnatex_wrk_abstractexecutionenvironmen = x.wrk_abstractexecutionenvironment_id");
+					   query.append(" where ");
+					   addPipelineFilter(query, "w");
 					   if (status != null)
-					      query += " and status = '" + status + "'";
-					   query += addWorkflowParamsConstraints();
+					      query.append(" and status = ").bind(status);
+					   addWorkflowParamsConstraints(query);
 				   }else if (hasParamColumns) {
 					   String columns = (String)form_params.get("columns");
 					   String[] columnlist = null;
@@ -179,70 +205,84 @@ public class WorkflowsRestlet extends SecureResource {
 					   String latest_by_param_index = "";
 					   if (columnlist != null) {
 						   for (int i=0; i<columnlist.length; i++) {
-							   query += ", xp"+i+".parameter as " + columnlist[i].trim() ;
+							   // A column name is used as a column alias, which can't be bound, so it has to be a plain
+							   // identifier. It is also matched against parameter names, and that value is bound.
+							   if (!isColumnName(columnlist[i].trim())) {
+								   getResponse().setStatus(Status.CLIENT_ERROR_BAD_REQUEST, "The columns parameter takes a comma-separated list of names made of letters, digits and underscores.");
+								   return null;
+							   }
+							   query.append(", xp"+i+".parameter as " + columnlist[i].trim());
 							   if (latest_by_param != null && latest_by_param.equals(columnlist[i])) {
 								   latest_by_param_index = ""+i;
 							   }
 						   }
 					   }
-					   query +=	" from wrk_workflowdata w ";
-					   query +=	" LEFT JOIN xnat_experimentdata e ON e.id=w.id";
-					   query +=	" LEFT JOIN xnat_subjectassessordata sa ON sa.id=e.id";
-					   query +=	" LEFT JOIN xnat_subjectdata s ON sa.subject_id=s.id";
-					   query +=	" LEFT JOIN wrk_abstractexecutionenvironment wa ON wa.wrk_abstractexecutionenvironment_id = w.executionenvironment_wrk_abstractexecutionenvironment_id ";
-					   query += " LEFT JOIN wrk_xnatexecutionenvironment x ON wa.wrk_abstractexecutionenvironment_id = x.wrk_abstractexecutionenvironment_id";
+					   query.append(" from wrk_workflowdata w ");
+					   query.append(" LEFT JOIN xnat_experimentdata e ON e.id=w.id");
+					   query.append(" LEFT JOIN xnat_subjectassessordata sa ON sa.id=e.id");
+					   query.append(" LEFT JOIN xnat_subjectdata s ON sa.subject_id=s.id");
+					   query.append(" LEFT JOIN wrk_abstractexecutionenvironment wa ON wa.wrk_abstractexecutionenvironment_id = w.executionenvironment_wrk_abstractexecutionenvironment_id ");
+					   query.append(" LEFT JOIN wrk_xnatexecutionenvironment x ON wa.wrk_abstractexecutionenvironment_id = x.wrk_abstractexecutionenvironment_id");
 					   if (columnlist != null) {
 						   for (int i=0; i<columnlist.length; i++) {
-							   query += " LEFT JOIN wrk_xnatexecutionenvironment_parameter xp"+i+" ON xp"+i+".parameters_parameter_wrk_xnatex_wrk_abstractexecutionenvironmen = x.wrk_abstractexecutionenvironment_id";
+							   query.append(" LEFT JOIN wrk_xnatexecutionenvironment_parameter xp"+i+" ON xp"+i+".parameters_parameter_wrk_xnatex_wrk_abstractexecutionenvironmen = x.wrk_abstractexecutionenvironment_id");
 						   }
 					   }
-					   query += " where " +addPipelineFilter("w");
+					   query.append(" where ");
+					   addPipelineFilter(query, "w");
 					   if (status != null)
-					      query += " and status = '" + status + "'";
+					      query.append(" and status = ").bind(status);
 					   if (columnlist != null) {
 						   for (int i=0; i<columnlist.length; i++) {
-							   query += " and xp"+i+".name='"+columnlist[i].trim()+"'";
+							   query.append(" and xp"+i+".name=").bind(columnlist[i].trim());
 						   }
 					   }
 					   if (latest_by_param != null) {
-						   query += " and launch_time = ( " ;
-						   query += "select max(launch_time) from wrk_workflowdata w1 ";
-						   query += " LEFT JOIN wrk_abstractexecutionenvironment wa1 ON wa1.wrk_abstractexecutionenvironment_id = w1.executionenvironment_wrk_abstractexecutionenvironment_id";
-						   query += " LEFT JOIN wrk_xnatexecutionenvironment x1 ON wa1.wrk_abstractexecutionenvironment_id = x1.wrk_abstractexecutionenvironment_id";
-						   query += " LEFT JOIN wrk_xnatexecutionenvironment_parameter xp100 ON xp100.parameters_parameter_wrk_xnatex_wrk_abstractexecutionenvironmen = x1.wrk_abstractexecutionenvironment_id";
-						   query += " where w.id=w1.id and " + addPipelineFilter("w1") +" and xp100.name=xp"+ latest_by_param_index +".name and xp100.parameter=xp" + latest_by_param_index + ".parameter group by w1.id, xp100.name, xp100.parameter";
-						   query += " ) ";
+						   query.append(" and launch_time = ( ");
+						   query.append("select max(launch_time) from wrk_workflowdata w1 ");
+						   query.append(" LEFT JOIN wrk_abstractexecutionenvironment wa1 ON wa1.wrk_abstractexecutionenvironment_id = w1.executionenvironment_wrk_abstractexecutionenvironment_id");
+						   query.append(" LEFT JOIN wrk_xnatexecutionenvironment x1 ON wa1.wrk_abstractexecutionenvironment_id = x1.wrk_abstractexecutionenvironment_id");
+						   query.append(" LEFT JOIN wrk_xnatexecutionenvironment_parameter xp100 ON xp100.parameters_parameter_wrk_xnatex_wrk_abstractexecutionenvironmen = x1.wrk_abstractexecutionenvironment_id");
+						   query.append(" where w.id=w1.id and ");
+						   addPipelineFilter(query, "w1");
+						   query.append(" and xp100.name=xp"+ latest_by_param_index +".name and xp100.parameter=xp" + latest_by_param_index + ".parameter group by w1.id, xp100.name, xp100.parameter");
+						   query.append(" ) ");
 					   }else if (display.equals(DISPLAY_LATEST)) {
-						   query += " and launch_time = ( " ;
-						   query += "select max(launch_time) from wrk_workflowdata w1 ";
-						   query += " where w.id=w1.id and " + addPipelineFilter("w1") + " group by w1.id";
-						   query += " ) ";
+						   query.append(" and launch_time = ( ");
+						   query.append("select max(launch_time) from wrk_workflowdata w1 ");
+						   query.append(" where w.id=w1.id and ");
+						   addPipelineFilter(query, "w1");
+						   query.append(" group by w1.id");
+						   query.append(" ) ");
 					   }
 				   }else  {
-					   query +=	" from wrk_workflowdata w ";
-					   query +=	" LEFT JOIN xnat_experimentdata e ON e.id=w.id";
-					   query +=	" LEFT JOIN xnat_subjectassessordata sa ON sa.id=e.id";
-					   query +=	" LEFT JOIN xnat_subjectdata s ON sa.subject_id=s.id";
-					   query += " where " +addPipelineFilter("w");
-					   query += " and launch_time = ( " ;
-					   query += "select max(launch_time) from wrk_workflowdata w1 ";
-					   query += " where w.id=w1.id and " + addPipelineFilter("w1") +"  group by w1.id";
-					   query += " ) ";
+					   query.append(" from wrk_workflowdata w ");
+					   query.append(" LEFT JOIN xnat_experimentdata e ON e.id=w.id");
+					   query.append(" LEFT JOIN xnat_subjectassessordata sa ON sa.id=e.id");
+					   query.append(" LEFT JOIN xnat_subjectdata s ON sa.subject_id=s.id");
+					   query.append(" where ");
+					   addPipelineFilter(query, "w");
+					   query.append(" and launch_time = ( ");
+					   query.append("select max(launch_time) from wrk_workflowdata w1 ");
+					   query.append(" where w.id=w1.id and ");
+					   addPipelineFilter(query, "w1");
+					   query.append("  group by w1.id");
+					   query.append(" ) ");
 	
 					   if (status != null)
-					      query += " and status = '" + status + "'";
+					      query.append(" and status = ").bind(status);
 				   }
 				   if (project_id!=null) {
-					   query += " and externalid = '" + project_id + "'";
+					   query.append(" and externalid = ").bind(project_id);
 				   }
-				   query += " ORDER BY w.id, launch_time DESC ";
+				   query.append(" ORDER BY w.id, launch_time DESC ");
 
-				   _log.debug(query);
+				   _log.debug(query.toString());
 			       
 			       
 				   mt = overrideVariant(variant);
 		        try {
-					XFTTable table=XFTTable.Execute(query, user.getDBName(), userName);
+					XFTTable table=query.execute();
 	        		Hashtable<String,Object> params= new Hashtable<>();
 	            	params.put("title", "All " + status + " workflows");
 	            	return representTable(table, mt, params);
@@ -255,6 +295,50 @@ public class WorkflowsRestlet extends SecureResource {
 			}
 	  }
 	}
+
+	/**
+	 * SQL text and the values bound into it. Every value that comes from the request goes in through
+	 * {@link #bind(String)}, so none of it is ever part of the SQL text.
+	 */
+	static final class Query {
+		private final StringBuilder              sql    = new StringBuilder();
+		private final List<SQLClause.ParamValue> values = new ArrayList<>();
+
+		Query append(final String text) {
+			sql.append(text);
+			return this;
+		}
+
+		Query bind(final String value) {
+			sql.append("?");
+			values.add(new SQLClause.ParamValue(value, Types.VARCHAR));
+			return this;
+		}
+
+		XFTTable execute() throws SQLException, DBPoolException {
+			return XFTTable.ExecutePS(sql.toString(), values.toArray(new SQLClause.ParamValue[0]));
+		}
+
+		List<SQLClause.ParamValue> getValues() {
+			return values;
+		}
+
+		@Override
+		public String toString() {
+			return sql.toString();
+		}
+	}
+
+	private static final Pattern COLUMN_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,62}");
+
+	/**
+	 * Tests whether a name from the <b>columns</b> parameter can be used as a column alias: a letter or underscore
+	 * followed by letters, digits and underscores, no longer than PostgreSQL allows.
+	 */
+	static boolean isColumnName(final String name) {
+		return name != null && COLUMN_NAME.matcher(name).matches();
+	}
+
 
 	@Override
 	public boolean allowPost() {
@@ -299,20 +383,19 @@ public class WorkflowsRestlet extends SecureResource {
         return "";
 	}
 
-	private String addWorkflowParamsConstraints() {
-		String subQuery = " ";
+	private void addWorkflowParamsConstraints(final Query query) {
+		query.append(" ");
 		if (form_params.size()>0) {
 		for(String s:form_params.keySet()){
 			if (s.startsWith("param_")) {
 				String wrkflow_paramName = s.substring(6);
 				String wrkflow_paramValue = (String)form_params.get(s);
-				subQuery += " and xp.name='" + wrkflow_paramName +"' ";
+				query.append(" and xp.name=").bind(wrkflow_paramName).append(" ");
 				if (wrkflow_paramValue != null)
-					subQuery += " and xp.parameter='" + wrkflow_paramValue +"' ";
+					query.append(" and xp.parameter=").bind(wrkflow_paramValue).append(" ");
 			}
 		}
 		}
-		return subQuery;
 	}
 
 	
@@ -340,17 +423,15 @@ public class WorkflowsRestlet extends SecureResource {
 		return has;
 	}
 
-	private String addPipelineFilter(String prefix) {
-		String query ="";
+	private void addPipelineFilter(final Query query, final String prefix) {
 		if (pipelineList != null && pipelineList.length > 0) {
-			   query += " (";
+			   query.append(" (");
 			   for (int i=0; i< pipelineList.length; i++) {
-			     query += " " + prefix + ".pipeline_name like '%"+ pipelineList[i]+"%' ";
-			   if (pipelineList.length > 1 && i < (pipelineList.length -1)) query += " or ";
+			     query.append(" " + prefix + ".pipeline_name like ").bind("%"+ pipelineList[i]+"%").append(" ");
+			   if (pipelineList.length > 1 && i < (pipelineList.length -1)) query.append(" or ");
 		     }
-			   query += " ) ";
+			   query.append(" ) ");
 		   }
-		return query;
 	}
 	
 }

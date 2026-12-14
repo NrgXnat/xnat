@@ -172,7 +172,7 @@ public abstract class SearchA extends SecureAction {
             data.setScreenTemplate("Error.vm");
             data.getParameters().setString("exception", e.toString());
 		}catch (InvalidSearchException e){
-            data.setMessage("You specified an invalid search condition: " + e.getMessage());
+            data.setMessage(invalidSearchMessage(e));
             data.setScreenTemplate("Error.vm");
 		} catch (Exception e) {
             this.error(e, data);
@@ -181,6 +181,18 @@ public abstract class SearchA extends SecureAction {
         data.getParameters().add("results_time", Calendar.getInstance().getTimeInMillis()-startTime);
 
 	}
+
+    /**
+     * Says why a search was refused. The reason can quote part of the search, and the error page writes the message
+     * out as markup, so the reason is escaped.
+     *
+     * @param exception The refusal.
+     *
+     * @return The message for the page.
+     */
+    static String invalidSearchMessage(final InvalidSearchException exception) {
+        return "You specified an invalid search condition: " + StringEscapeUtils.escapeHtml4(exception.getMessage());
+    }
 
     @SuppressWarnings("serial")
     public class SearchTimeoutException extends Exception{

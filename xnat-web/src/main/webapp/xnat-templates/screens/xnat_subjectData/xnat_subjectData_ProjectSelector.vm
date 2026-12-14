@@ -20,7 +20,7 @@
         <TD>
             #if($item.getProperty("project"))
                 <INPUT ID="$item.getXSIType()/project" type="hidden" name="$item.getXSIType()/project"
-                       value="$item.getProperty("project")">
+                       value="#escapeCleanHTML($item.getProperty("project"))">
                 #if($projectMap.get($item.getProperty("project")))
                     $projectMap.get($item.getProperty("project"))
                 #else
@@ -59,12 +59,12 @@
 
         <TD>
             #if($subject.getId())
-                <INPUT type="hidden" type="text" value="$!item.getProperty("label")" id="$item.getXSIType()/label"
+                <INPUT type="hidden" type="text" value="#escapeCleanHTML($!item.getProperty("label"))" id="$item.getXSIType()/label"
                        name="$item.getXSIType()/label"/>
                 <span id="subject_label_placeholder">$!item.getProperty("label")</span>
                 <a onclick="modifyLabel();"><i class="fa fa-edit" title="Edit Label"></i></a>
             #else
-                <INPUT class="required" size="10" type="text" value="$!item.getProperty("label")"
+                <INPUT class="required" size="10" type="text" value="#escapeCleanHTML($!item.getProperty("label"))"
                        id="$item.getXSIType()/label" name="$item.getXSIType()/label" ONCHANGE="identifierChanged();"/>
             #end
         </TD>
@@ -77,8 +77,8 @@
                 's research group within this $displayManager.getSingularDisplayNameForProject().toLowerCase():</label>
             </TH>
             <TD>
-                <INPUT size="10" type="text" value="$!item.getProperty("group")" id="$item.getXSIType()/group"
-                       name="$item.getXSIType()/group" value="$!item.getProperty("group")"/>
+                <INPUT size="10" type="text" value="#escapeCleanHTML($!item.getProperty("group"))" id="$item.getXSIType()/group"
+                       name="$item.getXSIType()/group" value="#escapeCleanHTML($!item.getProperty("group"))"/>
             </TD>
             <TD></TD>
         </TR>

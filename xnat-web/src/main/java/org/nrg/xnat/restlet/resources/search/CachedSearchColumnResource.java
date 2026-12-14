@@ -59,17 +59,27 @@ public class CachedSearchColumnResource extends SecureResource {
 		try {
 			final UserI user = getUser();
 			final MaterializedViewI mv = MaterializedView.retrieveView(tableName, user);
+			if (mv == null) {
+				this.getResponse().setStatus(Status.CLIENT_ERROR_GONE, CachedSearchResource.EXPIRED);
+				return null;
+			}
 			if(mv.getUser_name().equals(user.getLogin())){
 				table=mv.getColumnValues(columnName);
 			}
+		} catch (org.nrg.xdat.exceptions.InvalidSearchException e) {
+			// The column named in the URL is not one of this search's columns. An error goes out with no entity, so
+			// that Restlet has Tomcat send the status with the message as its page: an empty XFTTable has no row list
+			// and can't be written out, which turned these answers into 500s.
+			this.getResponse().setStatus(Status.CLIENT_ERROR_NOT_FOUND, e.getMessage());
+			return null;
 		} catch (SQLException e) {
 			logger.error("",e);
 			this.getResponse().setStatus(Status.CLIENT_ERROR_GONE);
-			table = new XFTTable();
+			return null;
 		} catch (Exception e) {
 			logger.error("",e);
 			this.getResponse().setStatus(Status.SERVER_ERROR_INTERNAL);
-			table = new XFTTable();
+			return null;
 		}
 
 		MediaType mt = overrideVariant(variant);

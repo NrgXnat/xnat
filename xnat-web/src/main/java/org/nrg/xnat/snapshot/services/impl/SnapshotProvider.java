@@ -117,7 +117,7 @@ public class SnapshotProvider implements AutoCloseable {
             final CatCatalogBean           catalogBean = catalogData.catBean;
             final List<CatEntryI>          entries     = catalogBean.getEntries_entry();
 
-            final Optional<FileResource> snapshotFile = entries.stream().filter(e -> StringUtils.equals(content, e.getContent())).map(e -> new FileResource(rootPath.resolve(e.getUri()), e.getContent(), e.getFormat())).findAny();
+            final Optional<FileResource> snapshotFile = findSnapshot(entries, rootPath, content);
             snapshotFile.ifPresent(fileResource -> log.debug("Matching resources found. Snapshot {}", fileResource));
             return snapshotFile;
         } catch (ServerException e) {
@@ -127,6 +127,26 @@ public class SnapshotProvider implements AutoCloseable {
             }
             throw new InitializationException(e);
         }
+    }
+
+    /**
+     * Finds the stored snapshot with the given content among the entries of a SNAPSHOTS catalog. Each entry's file is
+     * looked up with {@link CatalogUtils#getFile(CatEntryI, String, String)}, as the file routes do, so an entry whose
+     * path leads outside the catalog's folder gives no file and is passed over.
+     *
+     * @param entries  The catalog's entries.
+     * @param rootPath The catalog's folder.
+     * @param content  The content of the snapshot or thumbnail wanted.
+     *
+     * @return The file of the first matching entry that has one, if any.
+     */
+    static Optional<FileResource> findSnapshot(final List<CatEntryI> entries, final Path rootPath, final String content) {
+        return entries.stream()
+                      .filter(entry -> StringUtils.equals(content, entry.getContent()))
+                      .map(entry -> Optional.ofNullable(CatalogUtils.getFile(entry, rootPath.toString(), null))
+                                            .map(file -> new FileResource(file.toPath(), entry.getContent(), entry.getFormat())))
+                      .flatMap(Optional::stream)
+                      .findFirst();
     }
 
     private void addFileToResource(final XnatResourcecatalog catalog, final FileResource resource) throws InitializationException {

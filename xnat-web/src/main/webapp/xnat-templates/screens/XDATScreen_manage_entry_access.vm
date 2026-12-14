@@ -190,6 +190,6 @@ function fixSpaces(val)
 		</SCRIPT>
 		<!-- END ProjectSelector.vm -->
 #xdatEditProps($item "XDATScreen_manage_entry_access.vm")
-<input type="hidden" value="$item.getProperty("ID")" name="$item.getXSIType()/ID"/>
-<input type="hidden" value="$item.getProperty("project")" name="$item.getXSIType()/project"/>
+<input type="hidden" value="#escapeCleanHTML($item.getProperty("ID"))" name="$item.getXSIType()/ID"/>
+<input type="hidden" value="#escapeCleanHTML($item.getProperty("project"))" name="$item.getXSIType()/project"/>
 		</form>

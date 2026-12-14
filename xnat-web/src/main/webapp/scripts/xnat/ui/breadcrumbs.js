@@ -20,6 +20,23 @@ var XNAT = getObject(XNAT||{});
     XNAT.ui = getObject(XNAT.ui||{});
     XNAT.ui.breadcrumbs = breadcrumbs = getObject(XNAT.ui.breadcrumbs||{});
 
+    // A crumb's id, type, label and link are stored values: a project's display name, a subject's label in the
+    // project. They go into the markup as text. A value saved from a form is stored with its entities encoded, so
+    // those are decoded first and the user sees what was typed.
+    function text(value){
+        var s = (value === undefined || value === null) ? '' : String(value);
+        s = s.replace(/&(amp|lt|gt|quot|apos|#39|#x27);/gi, function(match, name){
+            switch (name.toLowerCase()) {
+                case 'amp': return '&';
+                case 'lt': return '<';
+                case 'gt': return '>';
+                case 'quot': return '"';
+                default: return "'";
+            }
+        });
+        return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
     breadcrumbs.render = function(parent, crumbArray){
 
         // maybe don't even render a breadcrumb for the project page?
@@ -40,7 +57,7 @@ var XNAT = getObject(XNAT||{});
 
             html = '<span class="crumb">';
 
-            html += '<a href="' + (crumb.link || '#') + '"';
+            html += '<a href="' + text(crumb.link || '#') + '"';
 
             if (i === len-1){
                 last = true;
@@ -48,19 +65,19 @@ var XNAT = getObject(XNAT||{});
             }
 
             if (crumb.id){
-                html += ' id="breadcrumb-' + crumb.id + '"';
-                html += ' data-id="' + crumb.id + '"';
+                html += ' id="breadcrumb-' + text(crumb.id) + '"';
+                html += ' data-id="' + text(crumb.id) + '"';
             }
 
             if (crumb.type && !last){
-                html += ' data-type="' + crumb.type + '"';
-                html += '>' + crumb.type + ': ';
+                html += ' data-type="' + text(crumb.type) + '"';
+                html += '>' + text(crumb.type) + ': ';
             }
             else {
                 html += '>';
             }
 
-            html += (crumb.label || '');
+            html += text(crumb.label || '');
             html += '</a>';
 
             if (i < len-1){

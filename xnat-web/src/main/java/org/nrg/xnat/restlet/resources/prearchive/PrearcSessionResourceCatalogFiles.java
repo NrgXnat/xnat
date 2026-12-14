@@ -22,6 +22,7 @@ import org.nrg.xdat.bean.CatEntryBean;
 import org.nrg.xdat.bean.XnatResourcecatalogBean;
 import org.nrg.xdat.model.*;
 import org.nrg.xft.XFTTable;
+import org.nrg.xft.utils.UnsafePathException;
 import org.nrg.xnat.helpers.merge.MergeUtils;
 import org.nrg.xnat.helpers.prearchive.PrearcUtils;
 import org.nrg.xnat.restlet.util.FileWriterWrapperI;
@@ -104,8 +105,13 @@ public class PrearcSessionResourceCatalogFiles extends PrearcSessionResourceCata
 			Files.createDirectories(catalogPath);
 			boolean rewriteCatalog = false;
 			for (final FileWriterWrapperI fileWriter : writers) {
-				String relPath = fileWriter.getName();
-				File file = catalogPath.resolve(relPath).toFile();
+				// The name comes from the upload: the multipart file name, or the rest of the URL. It may name a
+				// sub-folder of the resource, but it has to stay inside the resource.
+				File file = org.nrg.xft.utils.FileUtils.resolveWithin(catalogPath.toFile(), fileWriter.getName());
+				String relPath = catalogPath.toAbsolutePath().normalize().relativize(file.toPath().toAbsolutePath().normalize()).toString();
+				if (relPath.isEmpty()) {
+					throw new UnsafePathException("The file name is not valid.");
+				}
 				fileWriter.write(file);
 				if (!catalogMap.containsKey(relPath)) {
 					// if we already reference the file, copying it into place is all we need to do
@@ -138,6 +144,9 @@ public class PrearcSessionResourceCatalogFiles extends PrearcSessionResourceCata
 			}
 		} catch (ActionException e) {
 			setResponseStatus(e);
+		} catch (UnsafePathException e) {
+			logger.warn("Refused a prearchive resource upload whose file name leads outside of the resource: " + e.getMessage());
+			getResponse().setStatus(Status.CLIENT_ERROR_FORBIDDEN, e.getMessage());
 		} catch (Exception e) {
 			logger.error("Issue adding resource", e);
 			getResponse().setStatus(Status.SERVER_ERROR_INTERNAL, e, e.getMessage());

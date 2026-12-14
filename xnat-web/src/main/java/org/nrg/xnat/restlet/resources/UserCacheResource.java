@@ -17,6 +17,7 @@ import org.nrg.action.ActionException;
 import org.nrg.xdat.XDAT;
 import org.nrg.xdat.services.cache.UserDataCache;
 import org.nrg.xft.XFTTable;
+import org.nrg.xft.utils.UnsafePathException;
 import org.nrg.xft.utils.zip.TarUtils;
 import org.nrg.xft.utils.zip.UnsafeArchiveException;
 import org.nrg.xft.utils.zip.ZipI;
@@ -26,6 +27,7 @@ import org.nrg.xnat.restlet.representations.ZipRepresentation;
 import org.nrg.xnat.turbine.utils.ArcSpecManager;
 import org.restlet.Context;
 import org.restlet.data.MediaType;
+import org.restlet.data.Method;
 import org.restlet.data.Request;
 import org.restlet.data.Response;
 import org.restlet.data.Status;
@@ -58,6 +60,10 @@ public class UserCacheResource extends SecureResource {
 		_pXname = (String)getParameter(getRequest(),"XNAME");
 		_pFile = (String)getParameter(getRequest(),"FILE");
 		_hasPXname = StringUtils.isNotBlank(_pXname);
+		// The name says the opposite of the test, and POST routes on it: today a multipart POST to .../files/{FILE}
+		// is the one that stores the upload, and clients use it. Correcting it changes which POST works, so it is
+		// left for a release that can change the API. The upload's own name is held inside the folder below,
+		// whichever route it takes.
 		_hasPFile = StringUtils.isBlank(_pFile);
 	}
 
@@ -99,6 +105,8 @@ public class UserCacheResource extends SecureResource {
 	        		returnFile(_userPath, _pXname, _pFile);
 	        	}
 	        }
+		} catch (UnsafePathException e) {
+			refuse(e);
 		} catch (Exception e) {
 			fail(Status.SERVER_ERROR_INTERNAL, e.getMessage());
 			log.error("", e);
@@ -115,6 +123,8 @@ public class UserCacheResource extends SecureResource {
 			} else if (_hasPXname) {
         		deleteUserFiles(_userPath, _pXname, _pFile);
 	        }
+		} catch (UnsafePathException e) {
+			refuse(e);
 		} catch (Exception e) {
 			fail(Status.SERVER_ERROR_INTERNAL,e.getMessage());
 			log.error("", e);
@@ -128,16 +138,45 @@ public class UserCacheResource extends SecureResource {
 		} else if (_hasPXname && !_hasPFile) {
 	       	if (isQueryVariableTrue("inbody")) {
 	       		fail(Status.CLIENT_ERROR_BAD_REQUEST,"Please use HTTP PUT request to specify a file name in the URL.");
-	       	} else if (uploadUserFile(_userPath, _pXname)) {
-	       		success(Status.SUCCESS_CREATED,"File(s) successfully uploaded");
 	       	} else {
-	       		fail(Status.SERVER_ERROR_INTERNAL,"Unable to complete upload.");
+	       		try {
+	       			if (uploadUserFile(_userPath, _pXname)) {
+	       				success(Status.SUCCESS_CREATED,"File(s) successfully uploaded");
+	       			} else {
+	       				fail(Status.SERVER_ERROR_INTERNAL,"Unable to complete upload.");
+	       			}
+	       		} catch (UnsafePathException e) {
+	       			refuse(e);
+	       		}
 	       	}
 		} else if (_hasPXname) {
 	    	fail(Status.CLIENT_ERROR_BAD_REQUEST,"Please use HTTP PUT request to specify a file name in the URL.");
 	    }
     }
 	
+	/**
+	 * Resolves a path taken from the request inside the caller's own cache folder. Every path this resource reads,
+	 * writes or deletes goes through here, whether it came from the URL or from the name of an uploaded file.
+	 *
+	 * @param relativePath The path, relative to the caller's cache folder.
+	 *
+	 * @return The file or folder the path names.
+	 *
+	 * @throws UnsafePathException When the path leads outside the caller's cache folder.
+	 */
+	private File inUserCache(final String relativePath) throws UnsafePathException {
+		return org.nrg.xft.utils.FileUtils.resolveWithin(new File(_userPath), relativePath);
+	}
+
+	private boolean isUserCacheRoot(final File file) throws IOException {
+		return file.getCanonicalFile().equals(new File(_userPath).getCanonicalFile());
+	}
+
+	private void refuse(final UnsafePathException e) {
+		log.warn("User {} sent a user cache request with a path that was refused: {}", getUser().getUsername(), e.getMessage());
+		fail(Status.CLIENT_ERROR_FORBIDDEN, e.getMessage());
+	}
+
 	public void fail(final Status status, final String message){
 		setResponseAttributes(status, message, _ON_FAILURE_RETURN_JS, _ON_FAILURE_RETURN_HTML);
 	}
@@ -164,6 +203,8 @@ public class UserCacheResource extends SecureResource {
 //	        	} 
 	        	uploadUserFile(_userPath, _pXname, _pFile);
 	        }
+		} catch (UnsafePathException e) {
+			refuse(e);
 		} catch (Exception e) {
 			fail(Status.SERVER_ERROR_INTERNAL,e.getMessage());
 			log.error("", e);
@@ -172,6 +213,11 @@ public class UserCacheResource extends SecureResource {
 
 	private void setResponseAttributes(final Status status, final String msg, final String returnJs, final String returnHtml) {
 		getResponse().setStatus(status, msg);
+
+		// The script or HTML the upload form asks to have sent back is not sent in answer to a GET.
+		if (Method.GET.equals(getRequest().getMethod())) {
+			return;
+		}
 
 		final String js = retrieveParam(returnJs);
 		if (StringUtils.isNotBlank(js)) {
@@ -204,9 +250,9 @@ public class UserCacheResource extends SecureResource {
 	}
 	
 	// TODO - Make recursive list optional?
-	private void returnFileList(String userPath,String pXNAME) {
-		
-		File dir = new File (userPath,pXNAME);
+	private void returnFileList(String userPath,String pXNAME) throws UnsafePathException {
+
+		File dir = inUserCache(pXNAME);
 		
 		if (dir.exists() && dir.isDirectory()) {
 
@@ -229,9 +275,9 @@ public class UserCacheResource extends SecureResource {
 		
 	}
 	
-	private void returnFile(String userPath,String pXNAME,String pFILE) {
-		
-		File reqFile = new File(new File(userPath,pXNAME),pFILE + getRequest().getResourceRef().getRemainingPart().replaceFirst("\\?.*$", ""));
+	private void returnFile(String userPath,String pXNAME,String pFILE) throws UnsafePathException {
+
+		File reqFile = inUserCache(pXNAME + File.separator + pFILE + getRequest().getResourceRef().getRemainingPart().replaceFirst("\\?.*$", ""));
 		if (reqFile.exists() && reqFile.isFile()) {
 			sendFileRepresentation(reqFile);
 		} else {
@@ -240,11 +286,13 @@ public class UserCacheResource extends SecureResource {
 		
 	}
 	
-	private void deleteUserResource(String userPath,String pXNAME) {
-		
-		File dir = new File (userPath,pXNAME);
-		
-		if (dir.exists() && dir.isDirectory()) {
+	private void deleteUserResource(String userPath,String pXNAME) throws IOException {
+
+		File dir = inUserCache(pXNAME);
+
+		if (isUserCacheRoot(dir)) {
+			this.getResponse().setStatus(Status.CLIENT_ERROR_BAD_REQUEST,"Invalid Operation.");
+		} else if (dir.exists() && dir.isDirectory()) {
 			
 			try {
 				FileUtils.deleteDirectory(dir);
@@ -260,14 +308,18 @@ public class UserCacheResource extends SecureResource {
 		
 	}
 	
-	private void deleteUserFiles(String userPath, String pXNAME, String pFILE) {
+	private void deleteUserFiles(String userPath, String pXNAME, String pFILE) throws IOException {
 		ArrayList<File> fileList= new ArrayList<>();
 		String fileString = pFILE + getRequest().getResourceRef().getRemainingPart().replaceFirst("\\?.*$", "");
 		
 		if (fileString.contains(",")) {
 			String[] fileArr = fileString.split(",");
             for (String s : fileArr) {  
-            	File f = new File(new File(userPath,pXNAME),s);
+            	File f = inUserCache(pXNAME + File.separator + s);
+            	if (isUserCacheRoot(f)) {
+            		this.getResponse().setStatus(Status.CLIENT_ERROR_BAD_REQUEST,"Invalid Operation.");
+            		return;
+            	}
             	if (f.exists()) {
             		fileList.add(f);
             	} else {
@@ -276,7 +328,11 @@ public class UserCacheResource extends SecureResource {
             	}
             }
 		} else {
-			File f = new File(new File(userPath,pXNAME),fileString);
+			File f = inUserCache(pXNAME + File.separator + fileString);
+			if (isUserCacheRoot(f)) {
+				this.getResponse().setStatus(Status.CLIENT_ERROR_BAD_REQUEST,"Invalid Operation.");
+				return;
+			}
            	if (f.exists()) {
            		fileList.add(f);
            	}
@@ -307,11 +363,11 @@ public class UserCacheResource extends SecureResource {
 		
 	}
 	
-	private void createUserResource(String userPath,String pXNAME) {
+	private void createUserResource(String userPath,String pXNAME) throws UnsafePathException {
 		
 		// Create any subdirectories requested as well
 		String dirString = pXNAME + getRequest().getResourceRef().getRemainingPart().replaceFirst("\\?.*$", "");
-		File dir = new File (userPath,dirString);
+		File dir = inUserCache(dirString);
 		if (dir.exists()) {
 			this.getResponse().setStatus(Status.CLIENT_ERROR_PRECONDITION_FAILED,"Resource with this name already exists.");
 		} else {
@@ -324,21 +380,21 @@ public class UserCacheResource extends SecureResource {
 		
 	}
 	
-	private boolean uploadUserFile(String userPath,String pXNAME) {
+	private boolean uploadUserFile(String userPath,String pXNAME) throws UnsafePathException {
 		return uploadUserFile(userPath,pXNAME,null);
 	}
 		
 	
-	private boolean uploadUserFile(String userPath,String pXNAME,String pFILE) {
+	private boolean uploadUserFile(String userPath,String pXNAME,String pFILE) throws UnsafePathException {
 		
 		// Create any subdirectories requested as well
 		String dirString;
 		String fileName=null;
 		String remainingPart = getRequest().getResourceRef().getRemainingPart().replaceFirst("\\?.*$", "");
 		if ((pFILE == null || pFILE.length()<1) && !remainingPart.equals("files")) {
-			dirString = userPath + File.separator + pXNAME + getRequest().getResourceRef().getRemainingPart().replaceFirst("\\?.*$", "");
+			dirString = inUserCache(pXNAME + getRequest().getResourceRef().getRemainingPart().replaceFirst("\\?.*$", "")).getPath();
 		} else {
-			dirString = userPath + File.separator + pXNAME;
+			dirString = inUserCache(pXNAME).getPath();
 			if (pFILE==null || pFILE.length()>0) {
 				fileName=pFILE + File.separator + remainingPart;
 			}
@@ -363,8 +419,10 @@ public class UserCacheResource extends SecureResource {
 	}
 	
 	
-	private boolean handleInbodyUserFileUpload(String dirString, String fileName) {
-		
+	private boolean handleInbodyUserFileUpload(String dirString, String fileName) throws UnsafePathException {
+
+		// The name comes from the URL. It may hold folders, but it has to stay inside the resource.
+		final File target = fileName == null || fileName.length() < 1 ? null : org.nrg.xft.utils.FileUtils.resolveWithin(new File(dirString), fileName);
 		try {
 			
 			// This is probably redundant due to current doPut/doPost coding, but including it anyway.
@@ -374,7 +432,7 @@ public class UserCacheResource extends SecureResource {
 			}
 	        
 	        // Write original file if not requesting or have non-archive file
-			File ouf=new File(dirString,fileName);
+			File ouf=target;
 			
 			ouf.getParentFile().mkdirs();
 			
@@ -403,7 +461,7 @@ public class UserCacheResource extends SecureResource {
 	
 
 	@SuppressWarnings("deprecation")
-	private boolean handleAttachedUserFileUpload(String dirString, String requestedName) {
+	private boolean handleAttachedUserFileUpload(String dirString, String requestedName) throws UnsafePathException {
 		
 		org.apache.commons.fileupload.DefaultFileItemFactory factory = new org.apache.commons.fileupload.DefaultFileItemFactory();
 		org.restlet.ext.fileupload.RestletFileUpload upload = new  org.restlet.ext.fileupload.RestletFileUpload(factory);
@@ -423,10 +481,13 @@ public class UserCacheResource extends SecureResource {
 				
 		        String fileName;
 				if (requestedName==null || requestedName.length()<1) {
+					// The name the client gave the uploaded file, folders included, as before. resolveWithin below
+					// refuses a name that leads out of the folder.
 					fileName=fi.getName();
 				} else {
 					fileName=requestedName;
 				}
+				final File target = org.nrg.xft.utils.FileUtils.resolveWithin(new File(dirString), fileName);
 				
 				final String extract=this.retrieveParam("extract");
 		        if (extract!=null && extract.equalsIgnoreCase("true")) {
@@ -442,17 +503,19 @@ public class UserCacheResource extends SecureResource {
 		        		}
 		        	}
 		        } 
-	        	fi.write(new File(dirString + "/" + fileName));
+	        	fi.write(target);
 			
 		    }
 			return true;
-	    
+
+		} catch (UnsafePathException e) {
+			throw e;
 		} catch (Exception e) {
 			this.getResponse().setStatus(Status.SERVER_ERROR_INTERNAL,e.getMessage());
 			log.error("", e);
 			return false;
 		}
-		
+
 	}
 
 	private boolean extractCompressedFile(InputStream is,String dirString,String fileName,CompressionMethod method) {
@@ -590,7 +653,7 @@ public class UserCacheResource extends SecureResource {
     	return filePart;
     }
 	
-	private void returnZippedFiles(String userPath, String pXNAME, String pFILE) throws ActionException {
+	private void returnZippedFiles(String userPath, String pXNAME, String pFILE) throws ActionException, UnsafePathException {
 		ArrayList<File> fileList= new ArrayList<>();
 		String zipFileName; 
 		String fileString = pFILE + getRequest().getResourceRef().getRemainingPart().replaceFirst("\\?.*$", "");
@@ -598,7 +661,7 @@ public class UserCacheResource extends SecureResource {
 		if (fileString.contains(",")) {
 			String[] fileArr = fileString.split(",");
             for (String s : fileArr) {  
-            	File f = new File(new File(userPath,pXNAME),s);
+            	File f = inUserCache(pXNAME + File.separator + s);
             	if (f.exists() && f.isDirectory()) {
             		fileList.addAll(FileUtils.listFiles(f,null,true));
             	} else if (f.exists()) {
@@ -607,7 +670,7 @@ public class UserCacheResource extends SecureResource {
             }
 		    zipFileName = pXNAME;
 		} else {
-			File f = new File(new File(userPath,pXNAME),fileString);
+			File f = inUserCache(pXNAME + File.separator + fileString);
            	if (f.exists() && f.isDirectory()) {
            		fileList.addAll(FileUtils.listFiles(f,null,true));
            	} else if (f.exists()) {
@@ -623,9 +686,9 @@ public class UserCacheResource extends SecureResource {
 		
 	}
 
-	private void returnZippedFiles(String userPath, String pXNAME) throws ActionException {
-		
-		File dir = new File (userPath,pXNAME);
+	private void returnZippedFiles(String userPath, String pXNAME) throws ActionException, UnsafePathException {
+
+		File dir = inUserCache(pXNAME);
 		if (dir.exists() && dir.isDirectory()) {
 			ArrayList<File> fileList = new ArrayList<>(FileUtils.listFiles(dir,null,true));
 			sendZippedFiles(userPath,pXNAME,pXNAME,fileList);

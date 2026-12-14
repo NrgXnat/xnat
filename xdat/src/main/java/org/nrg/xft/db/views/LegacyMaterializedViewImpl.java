@@ -13,6 +13,7 @@ import com.google.common.collect.Lists;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.log4j.Logger;
 import org.nrg.xdat.XDAT;
+import org.nrg.xdat.exceptions.InvalidSearchException;
 import org.nrg.xdat.search.DisplayFieldAliasCache;
 import org.nrg.xdat.search.DisplaySearch;
 import org.nrg.xdat.security.XdatStoredSearch;
@@ -23,10 +24,12 @@ import org.nrg.xft.db.MaterializedView;
 import org.nrg.xft.db.MaterializedViewI;
 import org.nrg.xft.db.PoolDBUtils;
 import org.nrg.xft.db.views.service.MaterializedViewManager;
+import org.nrg.xft.search.SQLClause;
 import org.nrg.xft.security.UserI;
 import org.nrg.xft.utils.XftStringUtils;
 
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.*;
 
 public class LegacyMaterializedViewImpl implements MaterializedViewI {
@@ -252,14 +255,7 @@ public class LegacyMaterializedViewImpl implements MaterializedViewI {
 			}
 		}
 		if(sortBy!=null){
-			String[] sortParts = sortBy.split(" ");
-			String columnName = sortParts[0];
-			String sortOrder = "";
-			if (sortParts.length == 2) {
-				sortOrder = sortParts[1];
-			}
-			columnName = DisplayFieldAliasCache.getAlias(columnName);
-			query+=" ORDER BY " + columnName + " " + sortOrder + ", key";
+			query+=orderBy(sortBy);
 		}
 
 
@@ -305,8 +301,8 @@ public class LegacyMaterializedViewImpl implements MaterializedViewI {
 	@Override
 	public List<String> getColumnNames() throws Exception{
 		if(cachedColumnNames==null){
-			String query="select LOWER(attname) as col_name from pg_attribute, pg_class,pg_type where attrelid = pg_class.oid AND atttypid=pg_type.oid AND attnum>0 and LOWER(relname) = '" + this.table_name.toLowerCase() + "';";
-			XFTTable t=XFTTable.Execute(query, PoolDBUtils.getDefaultDBName(), user.getUsername());
+			String query="select LOWER(attname) as col_name from pg_attribute, pg_class,pg_type where attrelid = pg_class.oid AND atttypid=pg_type.oid AND attnum>0 and LOWER(relname) = ?";
+			XFTTable t=XFTTable.ExecutePS(query, new SQLClause.ParamValue(this.table_name.toLowerCase(), Types.VARCHAR));
 			cachedColumnNames=t.convertColumnToArrayList("col_name");
 		}
 		
@@ -318,7 +314,7 @@ public class LegacyMaterializedViewImpl implements MaterializedViewI {
 	 */
 	@Override
 	public XFTTable getColumnValues(String column) throws SQLException,Exception{
-		String columnAlias = DisplayFieldAliasCache.getAlias(column);
+		String columnAlias = requireColumn(column);
 		String query="SELECT " + columnAlias +" AS VALUES,COUNT(*) FROM " + PoolDBUtils.search_schema_name + "." + this.table_name + " GROUP BY " + columnAlias + " ORDER BY " + columnAlias;
 		
 		XFTTable t=XFTTable.Execute(query + ";", PoolDBUtils.getDefaultDBName(), user.getUsername());
@@ -339,7 +335,7 @@ public class LegacyMaterializedViewImpl implements MaterializedViewI {
 	 */
 	@Override
 	public XFTTable getColumnsValues(String column,Map<String,Object> filters) throws Exception{
-		String columnAlias = DisplayFieldAliasCache.getAlias(column);
+		String columnAlias = requireColumn(column);
 		String query="SELECT " + columnAlias +",COUNT(*) FROM " + PoolDBUtils.search_schema_name + "." + this.table_name;
 		
 		if(filters!=null && filters.size()>0){
@@ -423,8 +419,80 @@ public class LegacyMaterializedViewImpl implements MaterializedViewI {
 		return search.getDisplaySearch(user);
 	}
 	
+	/**
+	 * Builds the ORDER BY clause for a sort from a request: a column, or several separated by commas with no spaces,
+	 * then optionally a space and the direction, which applies to the last column.
+	 *
+	 * @param sortBy The sort from the request.
+	 *
+	 * @return The clause, beginning with a space.
+	 *
+	 * @throws InvalidSearchException When the view has no such column, or the direction is neither ASC nor DESC.
+	 */
+	String orderBy(final String sortBy) throws Exception {
+		final String[] sortParts = sortBy.split(" ");
+		final String sortOrder = sortParts.length == 2 ? sortParts[1] : "";
+		// The columns and the direction come from the request and go into the SQL as text, so each column has to be
+		// one this view has and the direction has to be ASC or DESC.
+		final List<String> columns = new ArrayList<>();
+		for (final String column : sortParts[0].split(",", -1)) {
+			columns.add(requireColumn(column));
+		}
+		return " ORDER BY " + String.join(", ", columns) + " " + requireSortOrder(sortOrder) + ", key";
+	}
+
+	/**
+	 * Finds the column of this view that a name from a request refers to.
+	 *
+	 * @param requested The column name from the request.
+	 *
+	 * @return The column's name as it is in the view's table.
+	 *
+	 * @throws InvalidSearchException When the view has no such column.
+	 */
+	String requireColumn(final String requested) throws Exception {
+		final String alias = DisplayFieldAliasCache.findAlias(requested);
+		if (alias == null || !getColumnNames().contains(alias)) {
+			throw new InvalidSearchException("The search has no column named " + StringUtils.abbreviate(requested, 40) + ".");
+		}
+		return alias;
+	}
+
+	/**
+	 * Checks a sort direction from a request.
+	 *
+	 * @param sortOrder The direction. Blank means the database's default.
+	 *
+	 * @return ASC, DESC or the empty string.
+	 *
+	 * @throws InvalidSearchException When the direction is anything else.
+	 */
+	static String requireSortOrder(final String sortOrder) {
+		if (StringUtils.isBlank(sortOrder)) {
+			return "";
+		}
+		final String direction = sortOrder.trim().toUpperCase();
+		if (!direction.equals("ASC") && !direction.equals("DESC")) {
+			throw new InvalidSearchException("The sort order must be ASC or DESC.");
+		}
+		return direction;
+	}
+
+	/**
+	 * Builds the test of one column against the values of a filter. The values go into the SQL as quoted strings, so
+	 * each has its quote marks doubled first. The key is not checked here: callers pass only keys that
+	 * {@link #validateColumns(Collection, MaterializedViewI)} accepted.
+	 */
 	public static String buildComparison(String requestedKey, Object v){
-		List<String> values= XftStringUtils.CommaDelimitedStringToArrayList(v.toString());
+		List<String> values= new ArrayList<>();
+		for (final String raw : XftStringUtils.CommaDelimitedStringToArrayList(v.toString())) {
+			// A value in single quotes is a literal the caller already quoted. Clean what is between the quotes.
+			if (raw.length() >= 2 && raw.startsWith("'") && raw.endsWith("'")) {
+				values.add("'" + XftStringUtils.CleanForSQLValue(raw.substring(1, raw.length() - 1)) + "'");
+			} else {
+				values.add(XftStringUtils.CleanForSQLValue(raw));
+			}
+		}
 		List<String> validValues=Lists.newArrayList();
 		String clause="";
 		String key = DisplayFieldAliasCache.getAlias(requestedKey);

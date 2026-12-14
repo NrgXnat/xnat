@@ -787,12 +787,16 @@ public enum DatabaseSession {
 	}
 	
 	/**
-	 * Single quote the given object. 
-	 * @param o
-	 * @return
+	 * Writes a value as an SQL string literal: between single quotes, with every single quote inside it doubled.
+	 *
+	 * <p>Every value that the prearchive table's statements carry as text goes through here. Any of these values may
+	 * hold a quote, as a name such as O'Brien does.</p>
+	 *
+	 * @param o The value.
+	 * @return The literal, or the word null for a null value.
 	 */
 	public static String singleQuote(Object o) {
-		return o != null ? "'" + o.toString() + "'" : "null";
+		return o != null ? "'" + StringUtils.replace(o.toString(), "'", "''") + "'" : "null";
 	}
 
 	/**

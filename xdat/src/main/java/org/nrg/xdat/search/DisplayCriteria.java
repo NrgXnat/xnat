@@ -10,22 +10,23 @@
 package org.nrg.xdat.search;
 
 import org.apache.commons.lang3.StringUtils;
-import org.nrg.xdat.XDAT;
 import org.nrg.xdat.display.DisplayField;
 import org.nrg.xdat.display.DisplayManager;
+import org.nrg.xdat.exceptions.InvalidSearchException;
 import org.nrg.xdat.schema.SchemaElement;
 import org.nrg.xdat.security.PermissionCriteriaI;
-import org.nrg.xdat.turbine.utils.AdminUtils;
 import org.nrg.xft.db.DBAction;
 import org.nrg.xft.db.PoolDBUtils;
 import org.nrg.xft.exception.InvalidValueException;
 import org.nrg.xft.search.QueryOrganizerI;
 import org.nrg.xft.search.SQLClause;
+import org.nrg.xft.search.SearchSqlValidator;
 import org.nrg.xft.utils.XftStringUtils;
 
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * @author Tim
@@ -41,6 +42,12 @@ public class DisplayCriteria implements SQLClause {
     private boolean overrideDataFormatting = false;
     private static final String TIME_DATATYPE = "TIME";
 
+    /**
+     * A time value as {@link #castValue(String, String, boolean)} writes it: a quoted string, in which the only quote
+     * marks are doubled ones, cast to TIME.
+     */
+    private static final Pattern TIME_CAST = Pattern.compile("'([^']|'')*'::" + TIME_DATATYPE, Pattern.CASE_INSENSITIVE);
+
     public String getSQLClause() throws Exception {
         StringBuilder where = new StringBuilder(" (");
         SchemaElement e     = SchemaElement.GetElement(getElement());
@@ -53,10 +60,32 @@ public class DisplayCriteria implements SQLClause {
         } else if (df.needsSQLQuotes()) {
             where.append("'").append(getValue()).append("'");
         } else {
-            where.append(getValue());
+            where.append(unquotedValue(getValue() == null ? null : getValue().toString()));
         }
         where.append(")");
         return where.toString();
+    }
+
+    /**
+     * Checks a value that is about to go into the SQL with no quotes around it. The database reads an unquoted value
+     * as SQL, so it has to be a number, a boolean or NULL, or a time that {@link #castValue(String, String, boolean)}
+     * has already quoted. The fields that are not quoted are the numeric, boolean and time display fields.
+     *
+     * @param value The value to check.
+     *
+     * @return The value to put in the SQL.
+     *
+     * @throws InvalidSearchException When the value is none of those.
+     */
+    static String unquotedValue(final String value) {
+        final String trimmed = StringUtils.trimToEmpty(value);
+        if (SearchSqlValidator.isNumericLiteral(trimmed) || TIME_CAST.matcher(trimmed).matches()) {
+            return trimmed;
+        }
+        if (StringUtils.equalsAnyIgnoreCase(trimmed, "TRUE", "FALSE", "NULL")) {
+            return trimmed.toUpperCase();
+        }
+        throw new InvalidSearchException("Invalid search value (" + StringUtils.abbreviate(trimmed, 40) + "): this field takes a number.");
     }
 
     private String getSQLContent(DisplayField df, QueryOrganizerI qo) throws Exception {
@@ -143,7 +172,7 @@ public class DisplayCriteria implements SQLClause {
             if (needsQuotes) {
                 where.append("'").append(value).append("'");
             } else {
-                where.append(value);
+                where.append(unquotedValue(value));
             }
             where.append(" OR ");
             where.append(sqlContent);
@@ -165,7 +194,7 @@ public class DisplayCriteria implements SQLClause {
                     if (needsQuotes) {
                         values.append("'").append(t).append("'");
                     } else {
-                        values.append(tCasted);
+                        values.append(unquotedValue(tCasted));
                     }
                 }
             }
@@ -187,7 +216,7 @@ public class DisplayCriteria implements SQLClause {
             if (PoolDBUtils.HackCheck(value)) {
                 throw new InvalidValueException("Invalid BETWEEN values");
             }
-            return String.join(" ", sqlContent, getComparisonType(), needsQuotes ? "'" + value + "'" : value);
+            return String.join(" ", sqlContent, getComparisonType(), needsQuotes ? "'" + value + "'" : unquotedValue(value));
         }
     }
 
@@ -251,17 +280,9 @@ public class DisplayCriteria implements SQLClause {
      */
     public void setValue(Object value, boolean hackCheck) throws Exception {
         if (value instanceof String temp) {
-
-            if (hackCheck && PoolDBUtils.HackCheck(temp)) {
-                if (XDAT.getNotificationsPreferences().getSmtpEnabled()) {
-                    String body = XDAT.getNotificationsPreferences().getEmailMessageUnauthorizedDataAttempt();
-                    String type = "VALUE:" + temp;
-                    body = body.replaceAll("TYPE", type);
-                    body = body.replaceAll("USER_DETAILS", "");
-                    AdminUtils.sendAdminEmail("Possible SQL Injection Attempt", body);
-                }
-                throw new Exception("Invalid search value (" + temp + ")");
-            }
+            // A value the check refuses fails the search as a refused search, and the site administrator is told, as
+            // for any other criterion.
+            hackCheck(temp, hackCheck);
 
             if (!comparisonType.contains("LIKE")) {
                 value = XftStringUtils.CleanForSQLValue(temp);
@@ -302,12 +323,15 @@ public class DisplayCriteria implements SQLClause {
     }
 
     /**
-     * Sets the comparison type for the display criteria.
+     * Sets the comparison type for the display criteria. The comparison goes into the SQL as it is written, so it
+     * has to be one of the operators {@link SearchSqlValidator} knows.
      *
      * @param comparisonType The comparison type for the display criteria.
+     *
+     * @throws org.nrg.xdat.exceptions.InvalidSearchException When the comparison is not a known operator.
      */
     public void setComparisonType(String comparisonType) {
-        this.comparisonType = comparisonType;
+        this.comparisonType = SearchSqlValidator.requireKnownOperator(comparisonType);
     }
 
     public int numClauses() {

@@ -29,10 +29,16 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,6 +52,8 @@ import static org.junit.Assume.assumeTrue;
 @Slf4j
 public class PostgresNodeLockServiceTest {
     private static final String   LOCK          = "test:leader";
+    private static final String   RUN           = "test:run-once";
+    private static final Runnable NOTHING       = () -> { };
     private static final Duration TICK          = Duration.ofMillis(200);
     private static final Duration CHECK_TIMEOUT = Duration.ofMillis(300);
     private static final int      MAX_TIMEOUTS  = 3;
@@ -483,6 +491,211 @@ public class PostgresNodeLockServiceTest {
         assertThat(lockSessions()).isEmpty();
     }
 
+    @Test
+    public void runOnceRunsEachCycleOnOneNodeWhenNodesRace() throws Exception {
+        final PostgresNodeLockService a         = node("A");
+        final PostgresNodeLockService b         = node("B");
+        final Duration                cycle     = Duration.ofSeconds(1);
+        final AtomicInteger           active    = new AtomicInteger();
+        final AtomicInteger           maxActive = new AtomicInteger();
+        final ExecutorService         racers    = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 4; i++) {
+                final long            started  = awaitCycleStart(cycle);
+                final List<String>    runs     = new CopyOnWriteArrayList<>();
+                final CountDownLatch  go       = new CountDownLatch(1);
+                final List<Future<?>> attempts = new ArrayList<>();
+                for (final PostgresNodeLockService node : Arrays.asList(a, b)) {
+                    // Attempts keep coming after the winner has finished, so a cycle taken by one node must stop the
+                    // other from running later in it.
+                    attempts.add(racers.submit(() -> {
+                        go.await();
+                        for (int attempt = 0; attempt < 5; attempt++) {
+                            node.runOnce(RUN, cycle, () -> {
+                                maxActive.accumulateAndGet(active.incrementAndGet(), Math::max);
+                                sleep(Duration.ofMillis(10));
+                                runs.add(node.getNodeId());
+                                active.decrementAndGet();
+                            });
+                            sleep(Duration.ofMillis(25));
+                        }
+                        return null;
+                    }));
+                }
+                go.countDown();
+                for (final Future<?> attempt : attempts) {
+                    attempt.get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+                }
+                assertThat(currentCycle(cycle)).as("all attempts fell in one cycle").isEqualTo(started);
+                assertThat(runs).hasSize(1);
+            }
+        } finally {
+            racers.shutdownNow();
+        }
+        assertThat(maxActive.get()).isEqualTo(1);
+    }
+
+    @Test
+    public void runOnceNextCycleCanGoToTheOtherNode() {
+        final PostgresNodeLockService a     = node("A");
+        final PostgresNodeLockService b     = node("B");
+        final Duration                cycle = Duration.ofSeconds(1);
+
+        final long first = awaitCycleStart(cycle);
+        assertThat(a.runOnce(RUN, cycle, NOTHING)).isTrue();
+        assertThat(b.runOnce(RUN, cycle, NOTHING)).isFalse();
+        assertThat(a.runOnce(RUN, cycle, NOTHING)).isFalse();
+        assertThat(currentCycle(cycle)).isEqualTo(first);
+
+        awaitCycleStart(cycle);
+        assertThat(b.runOnce(RUN, cycle, NOTHING)).isTrue();
+        assertThat(a.runOnce(RUN, cycle, NOTHING)).isFalse();
+    }
+
+    @Test
+    public void runOnceSkipsWhileAnotherNodeIsStillRunning() throws Exception {
+        final PostgresNodeLockService a        = node("A");
+        final PostgresNodeLockService b        = node("B");
+        final Duration                cycle    = Duration.ofMillis(300);
+        final CountDownLatch          running  = new CountDownLatch(1);
+        final CountDownLatch          finish   = new CountDownLatch(1);
+        final ExecutorService         runner   = Executors.newSingleThreadExecutor();
+        try {
+            final Future<Boolean> aRun = runner.submit(() -> a.runOnce(RUN, cycle, () -> {
+                running.countDown();
+                awaitQuietly(finish);
+            }));
+            assertThat(running.await(WAIT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+            assertThat(runLockHolders()).containsExactly(PostgresNodeLockService.APPLICATION_NAME_PREFIX + "A");
+
+            // Several cycles pass while A runs. B skips them, and so does a second run on A itself.
+            final long until = System.nanoTime() + cycle.multipliedBy(4).toNanos();
+            while (System.nanoTime() < until) {
+                assertThat(b.runOnce(RUN, cycle, NOTHING)).isFalse();
+                assertThat(a.runOnce(RUN, cycle, NOTHING)).isFalse();
+                sleep(Duration.ofMillis(50));
+            }
+
+            finish.countDown();
+            assertThat(aRun.get(WAIT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+            await().atMost(WAIT).until(() -> runLockHolders().isEmpty());
+            await().atMost(WAIT).until(() -> b.runOnce(RUN, cycle, NOTHING));
+        } finally {
+            finish.countDown();
+            runner.shutdownNow();
+        }
+    }
+
+    @Test
+    public void runOnceWhoseWorkThrowsLetsLaterRunsGoAhead() {
+        final PostgresNodeLockService a     = node("A");
+        final PostgresNodeLockService b     = node("B");
+        final Duration                cycle = Duration.ofMillis(300);
+
+        awaitCycleStart(cycle);
+        assertThatThrownBy(() -> a.runOnce(RUN, cycle, () -> {
+            throw new IllegalStateException("work failed");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("work failed");
+
+        // A gives the run lock back, so another node runs a later cycle, and so does A itself after that.
+        await().atMost(WAIT).until(() -> runLockHolders().isEmpty());
+        await().atMost(WAIT).until(() -> b.runOnce(RUN, cycle, NOTHING));
+        await().atMost(WAIT).until(() -> a.runOnce(RUN, cycle, NOTHING));
+    }
+
+    @Test
+    public void crashedRunHolderDoesNotBlockLaterRuns() throws Exception {
+        final PostgresNodeLockService a       = node("A");
+        final PostgresNodeLockService b       = node("B");
+        final Duration                cycle   = Duration.ofSeconds(3);
+        final CountDownLatch          running = new CountDownLatch(1);
+        final CountDownLatch          finish  = new CountDownLatch(1);
+        final ExecutorService         runner  = Executors.newSingleThreadExecutor();
+        try {
+            final long            started = awaitCycleStart(cycle);
+            final Future<Boolean> aRun    = runner.submit(() -> a.runOnce(RUN, cycle, () -> {
+                running.countDown();
+                awaitQuietly(finish);
+            }));
+            assertThat(running.await(WAIT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+            assertThat(b.runOnce(RUN, cycle, NOTHING)).isFalse();
+
+            // A's database session ends mid-run, as when its node dies. B runs, even in the same cycle.
+            terminateLockConnection("A");
+            await().atMost(WAIT).until(() -> b.runOnce(RUN, cycle, NOTHING));
+            assertThat(currentCycle(cycle)).isEqualTo(started);
+
+            finish.countDown();
+            assertThat(aRun.get(WAIT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+        } finally {
+            finish.countDown();
+            runner.shutdownNow();
+        }
+
+        // A reconnects and can take a later cycle.
+        await().atMost(WAIT).until(() -> InstrumentedTestDriver.connects() == 3);
+        awaitCycleStart(cycle);
+        assertThat(a.runOnce(RUN, cycle, NOTHING)).isTrue();
+        assertThat(b.runOnce(RUN, cycle, NOTHING)).isFalse();
+    }
+
+    @Test
+    public void delayedClaimDoesNotRerunACycleAnotherNodeHasRun() throws Exception {
+        final PostgresNodeLockService a      = node("A");
+        final PostgresNodeLockService b      = node("B");
+        final Duration                cycle  = Duration.ofMillis(300);
+        final AtomicInteger           aRuns  = new AtomicInteger();
+        final ExecutorService         runner = Executors.newSingleThreadExecutor();
+        try {
+            awaitCycleStart(cycle);
+            assertThat(b.runOnce(RUN, cycle, NOTHING)).isTrue();
+
+            // A's claim reads the cycle B has just run, and the reply is held back until the next cycle, in which B
+            // runs again and lets go of the cycle before.
+            InstrumentedTestDriver.pauseAfterNextQueries("clock_timestamp()", 1, Duration.ofMillis(450));
+            final Future<Boolean> aRun = runner.submit(() -> a.runOnce(RUN, cycle, aRuns::incrementAndGet));
+            awaitCycleStart(cycle);
+            b.runOnce(RUN, cycle, NOTHING);
+
+            assertThat(aRun.get(WAIT.toMillis(), TimeUnit.MILLISECONDS)).isFalse();
+            assertThat(aRuns).hasValue(0);
+        } finally {
+            runner.shutdownNow();
+        }
+    }
+
+    @Test
+    public void claimThatTimesOutGivesTheCycleBack() {
+        final PostgresNodeLockService a     = node("A");
+        final PostgresNodeLockService b     = node("B");
+        final Duration                cycle = Duration.ofSeconds(3);
+        final AtomicInteger           runs  = new AtomicInteger();
+        final Duration                late  = CHECK_TIMEOUT.multipliedBy(2).plus(Duration.ofMillis(100));
+
+        final long started = awaitCycleStart(cycle);
+        // A stops waiting for its claim after twice the check timeout; the claim completes after that.
+        InstrumentedTestDriver.pauseAfterNextQueries("clock_timestamp()", 1, late);
+        assertThat(a.runOnce(RUN, cycle, runs::incrementAndGet)).isFalse();
+        sleep(late);
+
+        assertThat(b.runOnce(RUN, cycle, runs::incrementAndGet)).isTrue();
+        assertThat(runs).hasValue(1);
+        assertThat(currentCycle(cycle)).isEqualTo(started);
+    }
+
+    @Test
+    public void runOnceWithLocksDisabledRunsOnlyOnThePrimary() {
+        final NodeLockConnectionSettings badDriver = new NodeLockConnectionSettings("org.nrg.NoSuchDriver", postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+        final PostgresNodeLockService    primary   = start(new PostgresNodeLockService("A", false, () -> true, badDriver, TICK, CHECK_TIMEOUT, MAX_TIMEOUTS));
+        final PostgresNodeLockService    other     = start(new PostgresNodeLockService("B", false, () -> false, badDriver, TICK, CHECK_TIMEOUT, MAX_TIMEOUTS));
+        final Duration                   cycle     = Duration.ofMinutes(1);
+
+        assertThat(primary.runOnce(RUN, cycle, NOTHING)).isTrue();
+        assertThat(primary.runOnce(RUN, cycle, NOTHING)).isTrue();
+        assertThat(other.runOnce(RUN, cycle, NOTHING)).isFalse();
+        assertThat(InstrumentedTestDriver.connects()).isZero();
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
 
     private PostgresNodeLockService node(final String nodeId) {
@@ -548,6 +761,73 @@ public class PostgresNodeLockServiceTest {
             throw new AssertionError("Couldn't read pg_stat_activity", e);
         }
         return sessions;
+    }
+
+    /**
+     * The application names of the sessions holding the run lock for {@link #RUN}, from {@code pg_locks}.
+     */
+    private static List<String> runLockHolders() {
+        final List<String> holders = new ArrayList<>();
+        try (final Connection connection = plainConnection();
+             final PreparedStatement statement = connection.prepareStatement("SELECT a.application_name FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'advisory' AND l.classid = ?::oid AND l.objid = hashtext(?)::oid AND l.granted ORDER BY 1")) {
+            statement.setInt(1, PostgresNodeLockService.RUN_KEY_SPACE);
+            statement.setString(2, RUN);
+            try (final ResultSet results = statement.executeQuery()) {
+                while (results.next()) {
+                    holders.add(results.getString(1));
+                }
+            }
+        } catch (SQLException e) {
+            throw new AssertionError("Couldn't read pg_locks", e);
+        }
+        return holders;
+    }
+
+    /**
+     * The number of the current run-once cycle by the database clock.
+     */
+    private static long currentCycle(final Duration cycle) {
+        try (final Connection connection = plainConnection()) {
+            return currentCycle(connection, cycle);
+        } catch (SQLException e) {
+            throw new AssertionError("Couldn't read the database clock", e);
+        }
+    }
+
+    /**
+     * Waits for the next run-once cycle to begin by the database clock and returns its number, so a test can do a
+     * few quick steps inside one cycle.
+     */
+    private static long awaitCycleStart(final Duration cycle) {
+        try (final Connection connection = plainConnection()) {
+            final long current = currentCycle(connection, cycle);
+            long next;
+            do {
+                sleep(Duration.ofMillis(5));
+                next = currentCycle(connection, cycle);
+            } while (next == current);
+            return next;
+        } catch (SQLException e) {
+            throw new AssertionError("Couldn't read the database clock", e);
+        }
+    }
+
+    private static long currentCycle(final Connection connection, final Duration cycle) throws SQLException {
+        try (final PreparedStatement statement = connection.prepareStatement("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000 / ?)::bigint")) {
+            statement.setLong(1, cycle.toMillis());
+            try (final ResultSet results = statement.executeQuery()) {
+                results.next();
+                return results.getLong(1);
+            }
+        }
+    }
+
+    private static void awaitQuietly(final CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static void sleep(final Duration duration) {

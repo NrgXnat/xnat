@@ -226,16 +226,19 @@
                     #end
 
                         ## gather sessions
+                        ## Each value below is written between single quotes in script, and the script then shows it as
+                        ## HTML. So each is encoded as HTML first and then escaped for the script string, which keeps the
+                        ## entities as they are.
                         <script>
                         #foreach($sessionRow in $sessionSummary)
 
-                            #set($_ID = $!turbineUtils.escapeHTML("$!sessionRow.get(0)"))
-                            #set($_NAME = $!turbineUtils.escapeHTML("$!sessionRow.get(0)"))
-                            #set($_LABEL = $!turbineUtils.escapeHTML("$!sessionRow.get(1)"))
-                            #set($_VALUE = $!turbineUtils.escapeHTML("$!sessionRow.get(4):$!sessionRow.get(3):$!sessionRow.get(1):$!sessionRow.get(0)"))
-                            #set($_TYPE = $!turbineUtils.escapeHTML("$!sessionRow.get(2)"))
-                            #set($_SUBJECT = $!turbineUtils.escapeHTML("$!sessionRow.get(3)"))
-                            #set($_PROJECT = $!turbineUtils.escapeHTML("$!sessionRow.get(4)"))
+                            #set($_ID = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!sessionRow.get(0)")))
+                            #set($_NAME = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!sessionRow.get(0)")))
+                            #set($_LABEL = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!sessionRow.get(1)")))
+                            #set($_VALUE = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!sessionRow.get(4):$!sessionRow.get(3):$!sessionRow.get(1):$!sessionRow.get(0)")))
+                            #set($_TYPE = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!sessionRow.get(2)")))
+                            #set($_SUBJECT = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!sessionRow.get(3)")))
+                            #set($_PROJECT = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!sessionRow.get(4)")))
 
                             XNAT.app.projectDownload.items.sessions.list.push('$_ID');
                             XNAT.app.projectDownload.items.sessions.data.push({
@@ -274,7 +277,7 @@
                 #set($_FORMAT="")
                 <script>
                 #foreach($format in $scan_formats)
-                    #set($_FORMAT = $!turbineUtils.escapeHTML("$!format.get(0)").replaceAll("'", "\\'"))
+                    #set($_FORMAT = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!format.get(0)")))
                             #if($!format.get(0))
                             XNAT.app.projectDownload.items.scan_formats.list.push('$_FORMAT')
                             XNAT.app.projectDownload.items.scan_formats.data.push({
@@ -307,8 +310,8 @@
                 #set($counter = 0)
                 <script>
                 #foreach($scan in $scans)
-                    #set($_ID = $!turbineUtils.escapeHTML("$!scan.get(0)").replaceAll("'", "\\'"))
-                    #set($_COUNT = $!turbineUtils.escapeHTML("$!scan.get(1)"))
+                    #set($_ID = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!scan.get(0)")))
+                    #set($_COUNT = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!scan.get(1)")))
                             #if($!scan.get(0))
                             XNAT.app.projectDownload.items.scan_types.list.push('$_ID');
                             XNAT.app.projectDownload.items.scan_types.data.push({
@@ -343,7 +346,7 @@
                     #set($counter = 0)
                     <script>
                     #foreach($resource in $resources)
-                        #set($_RESOURCE_ID = $!turbineUtils.escapeHTML("$!resource.get(0)").replaceAll("'", "\\'"))
+                        #set($_RESOURCE_ID = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!resource.get(0)")))
                                 #if($!resource.get(0))
                                 XNAT.app.projectDownload.items.resources.list.push('$_RESOURCE_ID');
                                 XNAT.app.projectDownload.items.resources.data.push({
@@ -390,9 +393,9 @@
                     #set($counter = 0)
                     <script>
                     #foreach($scan in $assessors)
-                        #set($_NAME = $!turbineUtils.escapeHTML("$!scan.get(2)").replaceAll("'", "\\'"))
-                        #set($_VALUE = $!turbineUtils.escapeHTML("$!scan.get(0)").replaceAll("'", "\\'"))
-                        #set($_COUNT = $!turbineUtils.escapeHTML("$!scan.get(1)"))
+                        #set($_NAME = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!scan.get(2)")))
+                        #set($_VALUE = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!scan.get(0)")))
+                        #set($_COUNT = $!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHTML("$!scan.get(1)")))
                                 #if($!scan.get(2))
                                 XNAT.app.projectDownload.items.assessors.list.push('$_NAME');
                                 XNAT.app.projectDownload.items.assessors.data.push({

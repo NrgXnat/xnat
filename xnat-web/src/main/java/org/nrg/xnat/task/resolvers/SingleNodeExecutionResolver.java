@@ -23,7 +23,11 @@ import java.util.List;
 
 /**
  * The Class SingleNodeExecutionResolver.
+ *
+ * @deprecated Execution resolvers decide where {@link org.nrg.framework.task.XnatTask} tasks run, and those are
+ * deprecated. Kept for plugins for now, and will be removed in a later release.
  */
+@Deprecated
 @Component
 @XnatTaskExecutionResolver(resolverId = "SingleNodeExecutionResolver", description = "Single Node Execution Resolver")
 @Slf4j

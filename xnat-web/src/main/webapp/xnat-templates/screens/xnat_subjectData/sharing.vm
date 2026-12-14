@@ -62,10 +62,12 @@ XNAT.app.subject.shared_projects=new Array();
 XNAT.app.subject.primary_project="$om.getProject()";
 
 #foreach($pp in $om.getSharing_share())
-XNAT.app.subject.shared_projects.push({id:"#escapeCleanHTML($pp.getProperty("project"))",
-     name:"#escapeCleanHTML($!pp.getProjectDisplayID())",
-     label:"#escapeCleanHTML($!pp.getProperty("label"))",
-     group:"#escapeCleanHTML($!pp.getProperty("group"))",
+## These values are shown as HTML by the table below, so they are encoded as HTML, and then escaped for the
+## script string they are written into.
+XNAT.app.subject.shared_projects.push({id:"$!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHtmlText("$!pp.getProperty('project')"))",
+     name:"$!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHtmlText("$!pp.getProjectDisplayID()"))",
+     label:"$!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHtmlText("$!pp.getProperty('label')"))",
+     group:"$!turbineUtils.escapeMarkupForJsString($!turbineUtils.escapeHtmlText("$!pp.getProperty('group')"))",
      expts:$om.getAssessmentCount($pp.getProperty("project")),
      canEdit:$edit_projects.contains($pp.getProperty("project"))});
 #end
@@ -86,7 +88,20 @@ XNAT.app.subject.shared_projects.push({id:"#escapeCleanHTML($pp.getProperty("pro
    		{label:"$displayManager.getSingularDisplayNameForProject()",key:"name"},
    		{label:"Label",key:"label",formatter:function(elCell, oRecord, oColumn, oData){
      			elCell.innerHTML = oRecord.getData("label");
-     			if(oRecord.getData("canEdit"))elCell.innerHTML+=			"<a onclick=\"modifyLabel({'id':'" + oRecord.getData("id") +"','name':'" + oRecord.getData("name") +"','label':'" + oRecord.getData("label") +"','group':'" + oRecord.getData("group") +"','expts':'" + oRecord.getData("expts") +"','canEdit':" + oRecord.getData("canEdit") +",'record':'" + oRecord.getCount() +"'})\"><i class=\"fa fa-edit\" title=\"Edit\"></i></a>";
+     			if(oRecord.getData("canEdit")){
+     			    ## The editor puts the label into a field and into a URL, so it gets the text the cell shows, not the
+     			    ## record's encoded value. The link is built from elements and no value is written into its markup.
+     			    var label = elCell.textContent;
+     			    var link = document.createElement("a");
+     			    var icon = document.createElement("i");
+     			    icon.className = "fa fa-edit";
+     			    icon.title = "Edit";
+     			    link.appendChild(icon);
+     			    link.onclick = function(){
+     			        modifyLabel({id:oRecord.getData("id"),name:oRecord.getData("name"),label:oRecord.getData("label"),group:oRecord.getData("group"),expts:oRecord.getData("expts"),canEdit:oRecord.getData("canEdit"),record:String(oRecord.getCount())}, label);
+     			    };
+     			    elCell.appendChild(link);
+     			}
     		}},
    		{label:"Group",key:"group"},
    		{label:"Note",key:"expts",formatter:function(elCell, oRecord, oColumn, oData){
@@ -194,8 +209,9 @@ function restShare(_shareAll){
 	}
 }
 
-				function modifyLabel(row){
-    var config ={uri:serverRoot +"/REST/projects/" + row.id +"/subjects",header:"$displayManager.getSingularDisplayNameForSubject()","currentLabel":row.label,"project":row.id,"row":row};
+## The row keeps the record's values as the table has them. The label is the text to edit.
+				function modifyLabel(row, label){
+    var config ={uri:serverRoot +"/REST/projects/" + row.id +"/subjects",header:"$displayManager.getSingularDisplayNameForSubject()","currentLabel":label,"project":row.id,"row":row};
 
     if(XNAT.app._label==undefined)XNAT.app._label=new Object();
     XNAT.app._label.LabelEditor=new XNAT.app._label.LabelEditorP(config,config.uri,config.currentLabel);

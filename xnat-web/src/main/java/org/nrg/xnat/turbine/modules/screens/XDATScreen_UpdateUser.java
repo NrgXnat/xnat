@@ -168,7 +168,16 @@ public class XDATScreen_UpdateUser extends SecureScreen {
                                 userID = tokenService.validateToken(alias, secret);
                             }
                             if (userID != null) {
-                                user = Users.getUser(userID);
+                                // The reset link is a login, so the account is checked before the session becomes
+                                // the user's. A link is only sent to an enabled account, so this refuses one whose
+                                // account was disabled afterwards.
+                                final UserI owner = Users.getUser(userID);
+                                if (owner == null || !owner.isEnabled()) {
+                                    AccessLogger.LogActionAccess(data, "Refused a password reset link for the disabled account '" + userID + "'.");
+                                    invalidInformation(data, context, "This account is not enabled. Please contact a site administrator for assistance.");
+                                    return;
+                                }
+                                user = owner;
                                 XDAT.loginUser(data, user, true);
                                 context.put("user", user);
                                 context.put("forgot", true);
@@ -221,6 +230,7 @@ public class XDATScreen_UpdateUser extends SecureScreen {
             log.error(e);
         }
     }
+
 
     @Override
     protected boolean isAuthorized(RunData data) {

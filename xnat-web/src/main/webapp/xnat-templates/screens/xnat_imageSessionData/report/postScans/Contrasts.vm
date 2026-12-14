@@ -40,17 +40,18 @@
 
     async function setupDataForTable() {
         XNAT.app.context.scanContrastManager.contrastFeatureFlag=$user.checkRestrictedFeature("$!project","contrast_visible");
-        XNAT.app.context.scanContrastManager.subjectLabel="$!subject.getLabel()";
-        XNAT.app.context.scanContrastManager.sessionId="$!om.getId()";
-        XNAT.app.context.scanContrastManager.sessionLabel="$!om.getLabel()";
-        XNAT.app.context.scanContrastManager.sessionType="$!om.getXSIType()";
+        ## Each value is written between quotes in script, so each is escaped for that place.
+        XNAT.app.context.scanContrastManager.subjectLabel="$!turbineUtils.escapeJsString($!subject.getLabel())";
+        XNAT.app.context.scanContrastManager.sessionId="$!turbineUtils.escapeJsString($!om.getId())";
+        XNAT.app.context.scanContrastManager.sessionLabel="$!turbineUtils.escapeJsString($!om.getLabel())";
+        XNAT.app.context.scanContrastManager.sessionType="$!turbineUtils.escapeJsString($!om.getXSIType())";
         XNAT.app.context.scanContrastManager.scanIdToId={};
         XNAT.app.context.scanContrastManager.scanIds=[];
         XNAT.app.context.scanContrastManager.scanDescs=[];
         #foreach($scan in $om.getSortedScans())
-        XNAT.app.context.scanContrastManager.scanIdToId["$scan.getXnatImagescandataId()"] = "$scan.getId()";
+        XNAT.app.context.scanContrastManager.scanIdToId["$scan.getXnatImagescandataId()"] = "$!turbineUtils.escapeJsString($scan.getId())";
         XNAT.app.context.scanContrastManager.scanIds.push("$scan.getXnatImagescandataId()");
-        XNAT.app.context.scanContrastManager.scanDescs.push("Scan $!scan.getId() ($!scan.getModality():$!scan.getType())");
+        XNAT.app.context.scanContrastManager.scanDescs.push("$!turbineUtils.escapeJsString("Scan $!scan.getId() ($!scan.getModality():$!scan.getType())")");
         #end
     }
 </script>

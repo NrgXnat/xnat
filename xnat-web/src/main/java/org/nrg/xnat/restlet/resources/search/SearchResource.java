@@ -18,6 +18,7 @@ import org.nrg.xdat.display.DisplayFieldReferenceI;
 import org.nrg.xdat.display.HTMLLink;
 import org.nrg.xdat.display.HTMLLinkProperty;
 import org.nrg.xdat.display.SQLQueryField;
+import org.nrg.xdat.exceptions.InvalidSearchException;
 import org.nrg.xdat.om.XdatCriteriaSet;
 import org.nrg.xdat.search.DisplaySearch;
 import org.nrg.xdat.security.XdatStoredSearch;
@@ -260,6 +261,10 @@ public class SearchResource extends SecureResource {
         } catch (SAXException e) {
             logger.error("Failed POST", e);
             getResponse().setStatus(Status.CLIENT_ERROR_UNPROCESSABLE_ENTITY);
+        } catch (InvalidSearchException e) {
+            // The search rules refuse a join, an operator or a value of this search: say which, as the cached-search
+            // resources do.
+            getResponse().setStatus(Status.CLIENT_ERROR_UNPROCESSABLE_ENTITY, e.getMessage());
         } catch (Exception e) {
             logger.error("Failed POST", e);
             getResponse().setStatus(Status.SERVER_ERROR_INTERNAL);

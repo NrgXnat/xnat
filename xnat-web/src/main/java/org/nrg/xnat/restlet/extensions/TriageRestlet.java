@@ -295,7 +295,13 @@ public class TriageRestlet extends SecureResource {
 	
 	public void fail(Status status, String msg){
 		this.getResponse().setStatus(status,msg);
-		
+
+		// The script or HTML the upload form asks to have sent back is not sent in answer to a GET. The user cache
+		// resource does the same.
+		if (org.restlet.data.Method.GET.equals(getRequest().getMethod())) {
+			return;
+		}
+
 		String _return =this.retrieveParam(_ON_FAILURE_RETURN_JS);
 		if(_return !=null){
 			getResponse().setEntity(new StringRepresentation("<script>"+_return + "</script>", MediaType.TEXT_HTML));

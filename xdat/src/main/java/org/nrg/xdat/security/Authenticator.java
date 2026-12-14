@@ -73,22 +73,45 @@ public class Authenticator {
         } catch (Exception e) {
             user = null;
         }
-        if ((user == null || user.isGuest()) && AliasToken.isAliasFormat(cred.username)) {
-            final AliasToken token = getAliasTokenService().locateToken(cred.username);
-            try {
-                user = Users.getUser(token.getXdatUserId());
-            } catch (Exception exception) {
-                user = null;
-            }
+        if ((user == null || user.isGuest()) && cred.username != null && AliasToken.isAliasFormat(cred.username)) {
+            user = authenticateWithAliasToken(cred.username, cred.password);
         }
         return user;
+    }
+
+    /**
+     * Authenticates a caller who presents an alias token: the alias as the username and the token's secret as the
+     * password.
+     *
+     * <p>The alias only names the token; the secret shows the caller holds it, and
+     * {@link AliasTokenService#validateToken(String, String)} checks it, along with whether the token has expired.</p>
+     *
+     * @param alias  The token's alias.
+     * @param secret The secret the caller supplied.
+     *
+     * @return The token's owner if the secret matches and the owner's account is enabled, null otherwise.
+     */
+    UserI authenticateWithAliasToken(final String alias, final String secret) {
+        if (secret == null) {
+            return null;
+        }
+        try {
+            final String owner = getAliasTokenService().validateToken(alias, secret);
+            if (owner == null) {
+                return null;
+            }
+            final UserI user = Users.getUser(owner);
+            return user != null && user.isEnabled() ? user : null;
+        } catch (Exception exception) {
+            return null;
+        }
     }
 
     public boolean authenticate(UserI u, Credentials cred) throws Exception {
     	return Users.authenticate(u,cred);
     }
 
-    private AliasTokenService getAliasTokenService() {
+    AliasTokenService getAliasTokenService() {
         if (_aliasTokenService == null) {
             _aliasTokenService = XDAT.getContextService().getBean(AliasTokenService.class);
         }

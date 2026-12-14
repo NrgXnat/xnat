@@ -18,6 +18,7 @@ import org.nrg.xdat.security.SecurityManager;
 import org.nrg.xft.TypeConverter.PGSQLMapping;
 import org.nrg.xft.TypeConverter.SQLMapping;
 import org.nrg.xft.TypeConverter.TypeConverter;
+import org.nrg.xft.XFTItem;
 import org.nrg.xft.db.ViewManager;
 import org.nrg.xft.exception.ElementNotFoundException;
 import org.nrg.xft.exception.FieldNotFoundException;
@@ -2436,14 +2437,16 @@ public class GenericWrapperUtils {
                                     }
                                     temp += counter;
 
-                                    sb = new StringBuffer();
-                                    sb.append("CREATE INDEX ").append(
-                                            temp + "_hash");
-                                    sb.append(" ON ").append(
-                                            spec.getLocalTable()).append(
-                                            " USING HASH (");
-                                    sb.append(spec.getLocalCol()).append(");");
-                                    indexes.put(temp + "_hash", sb.toString());
+                                    if (!holdsFewDistinctValues(input, spec)) {
+                                        sb = new StringBuffer();
+                                        sb.append("CREATE INDEX ").append(
+                                                temp + "_hash");
+                                        sb.append(" ON ").append(
+                                                spec.getLocalTable()).append(
+                                                " USING HASH (");
+                                        sb.append(spec.getLocalCol()).append(");");
+                                        indexes.put(temp + "_hash", sb.toString());
+                                    }
                                 }
                             }
 
@@ -2638,6 +2641,16 @@ public class GenericWrapperUtils {
 
         statements.addAll(indexes.values());
         return statements;
+    }
+
+    /**
+     * Whether a reference column holds only a few distinct values by construction: the user columns of every
+     * meta_data table and the extension column, which records each row's data type. These get a btree index but no
+     * hash index: PostgreSQL keeps all of a hash index's equal keys in one bucket chain and walks the whole chain on
+     * every insert, so each insert would cost time in proportion to the table's size.
+     */
+    private static boolean holdsFewDistinctValues(final GenericWrapperElement input, final XFTRelationSpecification spec) {
+        return StringUtils.equalsIgnoreCase(input.getAddin(), "meta") || StringUtils.equalsIgnoreCase(spec.getLocalCol(), XFTItem.EXTENDED_FIELD_NAME);
     }
 
     /**

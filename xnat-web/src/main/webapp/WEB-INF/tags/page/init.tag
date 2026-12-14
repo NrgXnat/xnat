@@ -37,7 +37,8 @@
         <%--<c:redirect url="/app/template/Login.vm"/>--%>
     </c:if>
 
-    <sec:authorize access="hasAnyRole('ADMIN')">
+    <%-- read the role tables, not the authorities copied at sign-in, so a role change applies on the next request --%>
+    <sec:authorize access="T(org.nrg.xnat.event.listeners.methods.UpdateSecurityFilterHandlerMethod).isSiteAdmin(principal)">
         <c:set var="isAdmin" value="true" scope="session"/>
     </sec:authorize>
 
@@ -45,12 +46,8 @@
         <c:set var="isGuest" value="true" scope="session"/>
     </sec:authorize>
 
+    <%-- The theme is the one the site has configured, not one named in the request. --%>
     <c:set var="themeName" value="${themeService.theme.name}" scope="session"/>
-
-    <%-- if there's a theme specified in the request, use that --%>
-    <c:if test="${empty themeName && not empty param.theme}">
-        <c:set var="themeName" value="${param.theme}" scope="session"/>
-    </c:if>
 
     <%-- set 'siteRoot' to the root of your web app --%>
     <c:set var="siteRoot" value="${pageContext.request.contextPath}" scope="session"/>

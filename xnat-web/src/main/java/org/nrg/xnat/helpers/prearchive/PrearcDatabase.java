@@ -993,6 +993,32 @@ public final class PrearcDatabase {
     }
 
     /**
+     * Sets the status of a session only if it is still {@code current}, checked and changed in one statement, so that
+     * of several callers racing to move the same session, such as the session XML rebuilders on two nodes, only one
+     * does.
+     *
+     * @param sessionData The session.
+     * @param current     The status the session must still have.
+     * @param status      The status to set.
+     *
+     * @return {@code true} when this call changed the status.
+     */
+    public static boolean setStatusIfCurrent(final SessionData sessionData, final PrearcUtils.PrearcStatus current, final PrearcUtils.PrearcStatus status) {
+        final String       project    = sessionData.getProject();
+        final boolean      unassigned = project == null || ProjectAccessPredicate.UNASSIGNED.equals(project);
+        final List<Object> parameters = new ArrayList<>(Arrays.asList(status.toString(), new Timestamp(System.currentTimeMillis()), sessionData.getFolderName(), sessionData.getTimestamp()));
+        if (!unassigned) {
+            parameters.add(project);
+        }
+        parameters.add(current.toString());
+        final String sql = "UPDATE " + tableWithSchema + " SET " + DatabaseSession.STATUS.getColumnName() + " = ?, " + DatabaseSession.LASTMOD.getColumnName() + " = ?"
+                           + " WHERE " + DatabaseSession.FOLDER_NAME.getColumnName() + " = ? AND " + DatabaseSession.TIMESTAMP.getColumnName() + " = ?"
+                           + " AND " + DatabaseSession.PROJECT.getColumnName() + (unassigned ? " IS NULL" : " = ?")
+                           + " AND " + DatabaseSession.STATUS.getColumnName() + " = ?";
+        return XDAT.getJdbcTemplate().update(sql, parameters.toArray()) == 1;
+    }
+
+    /**
      * Set the status of a session, accept the status as a string and before setting it first check that the given status isn't one that can lock a session (i.e begins with '_').
      * <p/>
      * However a status of "_RECEIVING" is allowed because it allows the sys admin to lock a session directory if they need to mess with it manually.

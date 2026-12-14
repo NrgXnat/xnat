@@ -107,13 +107,13 @@ ls -lh xnat-web/build/libs/xnat-web-*.war
 
 | Branch | Purpose | Version |
 |--------|---------|---------|
-| `main` | Latest release (each release candidate is merged in and tagged) | 1.10.2.1 |
+| `main` | Latest release (each release candidate is merged in and tagged) | 1.10.3 |
 | `releases/<version>-rc` | Release candidate, cut from `develop` (or from a release tag for a patch release) and promoted to `main` | `<version>-RC-SNAPSHOT` |
-| `releases/1.9.3.4` | 1.9.3.4 release reference | 1.9.3.4 |
-| `releases/1.9.3.5` | 1.9.3.5 release reference | 1.9.3.5 |
 | `develop` | Active development | 1.11.0-SNAPSHOT |
 
-Release tags `1.9.3.4`, `1.10.0`, `1.10.1`, `1.10.2` and `1.10.2.1` are reachable from `main`; tag `1.9.3.5` is reachable from `releases/1.9.3.5`.
+Release tags `1.10.0`, `1.10.1`, `1.10.2`, `1.10.2.1` and `1.10.3` are reachable from `main`.
+
+The XNAT 1.9 line is built from [NrgXnat/xnat-web](https://github.com/NrgXnat/xnat-web). Its latest release is [1.9.3.10](https://github.com/NrgXnat/xnat-web/releases/tag/1.9.3.10), and no further 1.9 releases are planned.
 
 ## Documentation
 
@@ -125,10 +125,3 @@ Release tags `1.9.3.4`, `1.10.0`, `1.10.1`, `1.10.2` and `1.10.2.1` are reachabl
 - [Installing the OpenCV Native Library](./docs/installing-opencv-native.md) — installing the native library XNAT 1.10.2 and later need for JPEG-family DICOM pixel data, on sites that don't run the XNAT container image
 - [Mirroring the OpenCV Codecs](./docs/mirroring-opencv-codecs.md) — mirroring the OpenCV codec jars and native libraries into Artifactory, and how the build and container image use them
 
-## Miscellaneous
-
-### dcm4che 2
-
-XNAT 1.10._x_ includes a number of dcm4che 2.0.29 libraries in its dependencies. However all references to dcm4che 2.0.29 and its APIs have been removed since
-1.10.0 in favor of the latest 5._x_ version of dcm4che. The older version is provided solely for compatibility with plugins and other code that has not yet been
-migrated to the newer version and will be removed in XNAT 1.11.

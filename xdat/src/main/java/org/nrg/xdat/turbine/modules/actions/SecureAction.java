@@ -9,6 +9,7 @@
 
 package org.nrg.xdat.turbine.modules.actions;
 
+import static org.springframework.http.HttpHeaders.ORIGIN;
 import static org.springframework.http.HttpHeaders.USER_AGENT;
 
 import eu.bitwalker.useragentutils.Browser;
@@ -28,6 +29,8 @@ import org.nrg.framework.exceptions.NrgServiceRuntimeException;
 import org.nrg.framework.utilities.StreamUtils;
 import org.nrg.xdat.XDAT;
 import org.nrg.xdat.schema.SchemaElement;
+import org.nrg.xdat.security.helpers.CrossSiteRequests;
+import org.nrg.xdat.security.helpers.Roles;
 import org.nrg.xdat.security.helpers.Users;
 import org.nrg.xdat.security.user.exceptions.InvalidCsrfException;
 import org.nrg.xdat.security.user.exceptions.UserInitException;
@@ -51,11 +54,17 @@ import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import javax.annotation.Nonnull;
 import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 
 /**
@@ -190,7 +199,7 @@ public abstract class SecureAction extends VelocitySecureAction {
         //let anyone using something other than a browser ignore the token.
         final String userAgent = request.getHeader(USER_AGENT);
         if (!strict) {
-            if (StringUtils.isBlank(userAgent) || StringUtils.contains(userAgent, "XNATDesktopClient")) {
+            if (isCsrfExemptBearerRequest(request) || StringUtils.isBlank(userAgent) || StringUtils.contains(userAgent, "XNATDesktopClient")) {
                 return true;
             } else {
                 final Browser browser = Browser.parseUserAgentString(userAgent);
@@ -208,8 +217,7 @@ public abstract class SecureAction extends VelocitySecureAction {
         }
         assert serverToken != null;
 
-        final String method = request.getMethod();
-        if (StringUtils.equalsAnyIgnoreCase(method, "POST", "PUT", "DELETE")) {
+        if (isTokenCheckedMethod(request)) {
             //pull the token out of the parameter
             if (serverToken.equalsIgnoreCase(clientToken)) {
                 return true;
@@ -217,6 +225,45 @@ public abstract class SecureAction extends VelocitySecureAction {
             handleCsrfTokenError(request);
         }
         return true;
+    }
+
+    /**
+     * Indicates whether a bearer request can skip the CSRF check: it has no session, and it isn't a write sent by a
+     * browser. A request with a session is checked even with a bearer header, since the session may be what
+     * authenticated it. A browser write is checked because a proxy can turn a browser's cookie into a bearer header,
+     * which makes the token as ambient as a cookie. Browsers send Origin on POST, PUT, and DELETE, and Sec-Fetch-Site on
+     * every request, which page script can't remove and a proxy that strips Origin leaves in place. Sec-Fetch-Site is
+     * "none" only for a request the user starts themselves, never one a page makes, and Electron's session.fetch()
+     * sends "none" too, so it doesn't count. Desktop tools and scripts send no Origin. Only callers that aren't
+     * strict use this: openid-auth-plugin gives a bearer request a throwaway session that getSession(false) doesn't
+     * report, even inside Turbine, so Turbine actions would skip their check too.
+     */
+    private static boolean isCsrfExemptBearerRequest(final HttpServletRequest request) {
+        return hasBearerToken(request)
+               && request.getSession(false) == null
+               && !(isTokenCheckedMethod(request) && isSentByBrowser(request));
+    }
+
+    /**
+     * Indicates whether the request has a bearer token the way openid-auth-plugin reads one: "Bearer", one or more
+     * spaces or tabs, and a token that isn't blank.
+     */
+    private static boolean hasBearerToken(final HttpServletRequest request) {
+        final String header = request.getHeader(AUTH_HEADER_NAME);
+        if (header == null) {
+            return false;
+        }
+        final Matcher matcher = BEARER_HEADER.matcher(header);
+        return matcher.matches() && StringUtils.isNotBlank(matcher.group(1).trim());
+    }
+
+    private static boolean isSentByBrowser(final HttpServletRequest request) {
+        final String site = request.getHeader(SEC_FETCH_SITE);
+        return request.getHeader(ORIGIN) != null || (site != null && !StringUtils.equalsIgnoreCase(site, "none"));
+    }
+
+    private static boolean isTokenCheckedMethod(final HttpServletRequest request) {
+        return StringUtils.equalsAnyIgnoreCase(request.getMethod(), "POST", "PUT", "DELETE");
     }
 
     public static void handleCsrfTokenError(final HttpServletRequest request) throws InvalidCsrfException {
@@ -242,10 +289,125 @@ public abstract class SecureAction extends VelocitySecureAction {
             data.getParameters().add("nextAction", StringUtils.defaultIfBlank(data.getAction(), Turbine.getConfiguration().getString("action.login")));
             return false;
         }
+        // An action that changes something refuses a request that a browser sent from another site's page.
+        // refuseFromAnotherSite has already set the response when it answers true.
+        if (changesData() && refuseFromAnotherSite(data)) {
+            return false;
+        }
         return isCsrfTokenOk(data);
     }
 
+    /**
+     * Tells whether this action saves, deletes, sends or uploads something. Such an action is refused for a request
+     * that a browser sent from another site's page, whatever its method; a request from XNAT's own pages or from a
+     * program goes on as before, GET included. The actions XNAT ships that change something are listed in
+     * {@link #CHANGING_ACTIONS}, and an action that extends one of them, such as a plugin's own save built on
+     * {@link ModifyItem}, changes something too. Every other action answers false, which includes the rest of the
+     * actions from plugins. A plugin action that changes something can override this to answer true.
+     *
+     * @return <b>true</b> if the action changes something.
+     */
+    protected boolean changesData() {
+        for (Class<?> type = getClass(); type != null && type != SecureAction.class; type = type.getSuperclass()) {
+            if (CHANGING_ACTIONS.contains(type.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The actions in XNAT itself that change something, apart from those a link from outside XNAT has to reach, such
+     * as the emailed invitation link.
+     */
+    static final Set<String> CHANGING_ACTIONS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "org.nrg.xdat.turbine.modules.actions.ActivateAction", "org.nrg.xdat.turbine.modules.actions.CSVUpload1",
+            "org.nrg.xdat.turbine.modules.actions.CSVUpload2", "org.nrg.xdat.turbine.modules.actions.DeleteAction",
+            "org.nrg.xdat.turbine.modules.actions.ElementSecurityWizard", "org.nrg.xdat.turbine.modules.actions.EmailAction",
+            "org.nrg.xdat.turbine.modules.actions.EmailBundleAction", "org.nrg.xdat.turbine.modules.actions.EmailCustomSearchAction",
+            "org.nrg.xdat.turbine.modules.actions.EmailReportAction", "org.nrg.xdat.turbine.modules.actions.EmailSearchAction",
+            "org.nrg.xdat.turbine.modules.actions.ManageDataTypes", "org.nrg.xdat.turbine.modules.actions.ModifyEmail",
+            "org.nrg.xdat.turbine.modules.actions.ModifyItem", "org.nrg.xdat.turbine.modules.actions.ModifyPassword",
+            "org.nrg.xdat.turbine.modules.actions.ModifyStoredSearch", "org.nrg.xdat.turbine.modules.actions.ModifyUser",
+            "org.nrg.xdat.turbine.modules.actions.ModifyUserGroups", "org.nrg.xdat.turbine.modules.actions.RefreshAction",
+            "org.nrg.xdat.turbine.modules.actions.XDATSudoLogin", "org.nrg.xdat.turbine.modules.actions.XMLUpload",
+            "org.nrg.xnat.turbine.modules.actions.AddProject", "org.nrg.xnat.turbine.modules.actions.AdminProjectAccess",
+            "org.nrg.xnat.turbine.modules.actions.CacheImageData", "org.nrg.xnat.turbine.modules.actions.DeleteProjectData",
+            "org.nrg.xnat.turbine.modules.actions.DeleteXdatElementSecurity", "org.nrg.xnat.turbine.modules.actions.EditImageSessionAction",
+            "org.nrg.xnat.turbine.modules.actions.EditSubjectAction", "org.nrg.xnat.turbine.modules.actions.ExptFileUpload",
+            "org.nrg.xnat.turbine.modules.actions.ManageEntryAccess", "org.nrg.xnat.turbine.modules.actions.ManageProjectAccess",
+            "org.nrg.xnat.turbine.modules.actions.ModifyGenericData", "org.nrg.xnat.turbine.modules.actions.ModifyImageAssessorData",
+            "org.nrg.xnat.turbine.modules.actions.ModifyManualQC", "org.nrg.xnat.turbine.modules.actions.ModifyProject",
+            "org.nrg.xnat.turbine.modules.actions.ModifyScanTypes", "org.nrg.xnat.turbine.modules.actions.ModifyScreeningAssessment",
+            "org.nrg.xnat.turbine.modules.actions.ModifySubjectAssessorData", "org.nrg.xnat.turbine.modules.actions.ModifySubjectAssessorDataAllowDataDeletion",
+            "org.nrg.xnat.turbine.modules.actions.ProcessAccessRequest", "org.nrg.xnat.turbine.modules.actions.ReportIssue",
+            "org.nrg.xnat.turbine.modules.actions.RequestAccess", "org.nrg.xnat.turbine.modules.actions.SetArcSpecs",
+            "org.nrg.xnat.turbine.modules.actions.SetEmailSpecs", "org.nrg.xnat.turbine.modules.actions.StoreProject",
+            "org.nrg.xnat.turbine.modules.actions.UploadBatch", "org.nrg.xnat.turbine.modules.actions.UserCacheAction",
+            "org.nrg.xnat.turbine.modules.actions.XMLUpload")));
+
+    /**
+     * Refuses a request that a browser sent from another site's page, with a 403.
+     *
+     * @param data The request.
+     *
+     * @return <b>true</b> if the request was refused, <b>false</b> if it may go on.
+     */
+    protected boolean refuseFromAnotherSite(final RunData data) {
+        if (!CrossSiteRequests.isFromAnotherSite(data.getRequest())) {
+            return false;
+        }
+        log.warn("Refused a {} request to the action {} that a browser sent from another site's page.", data.getRequest().getMethod(), getClass().getSimpleName());
+        data.getResponse().setStatus(HttpServletResponse.SC_FORBIDDEN);
+        data.setMessage("This can only be done from XNAT's own pages.");
+        data.setScreenTemplate("Error.vm");
+        return true;
+    }
+
     public boolean allowGuestAccess() {
+        return true;
+    }
+
+    /**
+     * Refuses a request that is not a POST, for an action that must only run from a submitted form.
+     *
+     * <p>An action that may only run from a submitted form calls this first and returns if it answers true.</p>
+     *
+     * @param data The request.
+     *
+     * @return <b>true</b> if the request was refused, <b>false</b> if it is a POST and may go on.
+     */
+    protected boolean refuseUnlessPost(final RunData data) {
+        if (isPost(data.getRequest())) {
+            return false;
+        }
+        log.warn("Refused a {} request to the action {}, which only runs from a submitted form.", data.getRequest().getMethod(), getClass().getSimpleName());
+        data.getResponse().setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+        data.setMessage("This action only runs from a submitted form.");
+        data.setScreenTemplate("Error.vm");
+        return true;
+    }
+
+    static boolean isPost(final HttpServletRequest request) {
+        return StringUtils.equalsIgnoreCase("POST", request.getMethod());
+    }
+
+    /**
+     * Refuses a request from anyone who is not a site administrator, with a 403.
+     *
+     * @param data The request.
+     *
+     * @return <b>true</b> if the request was refused, <b>false</b> if the user is a site administrator.
+     *
+     * @throws IOException When the error response can't be sent.
+     */
+    protected boolean refuseUnlessSiteAdmin(final RunData data) throws IOException {
+        final UserI user = XDAT.getUserDetails();
+        if (user != null && Roles.isSiteAdmin(user)) {
+            return false;
+        }
+        log.warn("Refused a request to the action {} from {}, who is not a site administrator.", getClass().getSimpleName(), user != null ? user.getUsername() : "an unknown user");
+        data.getResponse().sendError(HttpServletResponse.SC_FORBIDDEN);
         return true;
     }
 
@@ -339,6 +501,8 @@ public abstract class SecureAction extends VelocitySecureAction {
 
     private static final String CSRF_MESSAGE_FORMAT    = "%s on URL: %s from %s:\nHeaders:\n%s\nCookies:\n%s";
     private static final String AUTH_HEADER_NAME       = "Authorization";
+    private static final Pattern BEARER_HEADER         = Pattern.compile("bearer[ \\t]+(.*)", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final String SEC_FETCH_SITE         = "Sec-Fetch-Site";
     private static final String AUTH_HEADER_MASK_VALUE = "XXXXXXXXX";
     private static final String NO_HEADERS_OR_COOKIES  = " * <none>";
 }

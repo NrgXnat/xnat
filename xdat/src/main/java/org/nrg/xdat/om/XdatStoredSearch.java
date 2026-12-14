@@ -69,11 +69,12 @@ public class XdatStoredSearch extends BaseXdatStoredSearch {
 
     /**
      * Strip display fields whose ID ends with {@code SCAN_COUNT_AGG} (e.g. the
-     * xnat_imageSessionData "Scans" column backed by a view that aggregates
-     * xnat_imagescandata across every accessible session) when the
-     * {@code removeScanAggregateFields} site preference is set. Provides an
-     * escape hatch for instances where that per-search aggregate cost outweighs
-     * the UI value of seeing scan-type counts inline in search results.
+     * "Scans" column of MR, CT, PET, and DX session listings) when the
+     * {@code removeScanAggregateFields} site preference is set. The core fields
+     * compute the column for each session a search returns, so the setting now
+     * matters only for searches that cover much of a large archive, such as a
+     * filter on Scans across the whole archive, or for a plugin's own
+     * {@code *_SCAN_COUNT_AGG} field that is still backed by a view.
      */
     public void removeScanAggregateFieldsIfConfigured() {
         if (!XDAT.getBoolSiteConfigurationProperty("removeScanAggregateFields", Boolean.FALSE)) {

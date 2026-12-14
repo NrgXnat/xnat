@@ -92,18 +92,19 @@ function MinExptList(_div, _options){
             var td = document.createElement("td");
             td.align = "left";
 
-            var projName = expt.project;
+            // Every value in this list is stored data, and each one goes into the markup as text.
+            var projName = escapeHtml(expt.project);
 
             if (expt.project.length > 10) {
-                projName = projName.substring(0,9) + '&hellip;';
+                projName = escapeHtml(expt.project.substring(0,9)) + '&hellip;';
             }
 
-            td.innerHTML = '<a title="' + expt.project + '" href="' + XNAT.url.dataUrl(['projects', expt.project, '?format=html']) + '">' + projName + '</a>';
+            td.innerHTML = '<a title="' + escapeHtml(expt.project) + '" href="' + escapeHtml(XNAT.url.dataUrl(['projects', expt.project, '?format=html'])) + '">' + projName + '</a>';
             tr.appendChild(td);
 
             td = document.createElement("td");
             td.align = "left";
-            td.innerHTML = expt.type_desc;
+            td.innerHTML = escapeHtml(expt.type_desc);
             tr.appendChild(td);
 
             if(exptList.options.showExptScannerName){
@@ -160,10 +161,10 @@ function MinExptList(_div, _options){
             labelLink += " href='" + serverRoot + "/app/action/DisplayItemAction/search_element/" + expt.element_name + "/search_field/" + expt.element_name + ".ID/search_value/" + expt.id + "/project/" + expt.project + "'";
 
             if (tempLabel.length > 18) {
-                labelLink += " title='" + tempLabel + "'>" + tempLabel.substring(0, 15) + "...";
+                labelLink += " title='" + escapeHtml(tempLabel) + "'>" + escapeHtml(tempLabel.substring(0, 15)) + "...";
             }
             else {
-                labelLink += ">" + tempLabel;
+                labelLink += ">" + escapeHtml(tempLabel);
             }
             labelLink += "</a>";
 
@@ -183,7 +184,7 @@ function MinExptList(_div, _options){
                     td.innerHTML = "<i class='fa fa-clock-o' title='Queued'></i>";
                 }
                 else {
-                    td.innerHTML = "<i class='fa fa-cogs' title='" + expt.workflow_status + "'></i>";
+                    td.innerHTML = "<i class='fa fa-cogs' title='" + escapeHtml(expt.workflow_status) + "'></i>";
                 }
             }
             else {
@@ -195,18 +196,18 @@ function MinExptList(_div, _options){
             td.align = "right";
 
             if (expt.workflow_date != "" && expt.pipeline_name != "") {
-                var tdTmp = '<A class="recentDataActivity" title="' + expt.pipeline_name;
+                var tdTmp = '<A class="recentDataActivity" title="' + escapeHtml(expt.pipeline_name);
                 if (expt.workflow_status != "Complete") {
-                    tdTmp += ' "' + expt.workflow_status + '"';
+                    tdTmp += ' &quot;' + escapeHtml(expt.workflow_status) + '&quot;';
                 }
-                tdTmp += " at " + expt.workflow_date + "'>" + expt.pipeline_name.replace('_', ' ') + "<a>";
+                tdTmp += " at " + escapeHtml(expt.workflow_date) + '">' + escapeHtml(expt.pipeline_name.replace('_', ' ')) + "<a>";
                 td.innerHTML = tdTmp;
             }
             else if (expt.last_modified != "") {
-                td.innerHTML = "<A class='recentDataActivity' title='Modified at " + expt.last_modified + "'>Modified<a>";
+                td.innerHTML = "<A class='recentDataActivity' title='Modified at " + escapeHtml(expt.last_modified) + "'>Modified<a>";
             }
             else if (expt.insert_date != "") {
-                td.innerHTML = "<A class='recentDataActivity' title='Created at " + expt.insert_date + "'>Created<a>";
+                td.innerHTML = "<A class='recentDataActivity' title='Created at " + escapeHtml(expt.insert_date) + "'>Created<a>";
             }
             else {
                 td.innerHTML = "<span class='recentDataActivity'>Created</span>";

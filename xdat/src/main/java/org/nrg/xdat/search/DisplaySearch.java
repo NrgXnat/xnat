@@ -468,20 +468,15 @@ public class DisplaySearch implements TableSearchI {
                     String content = this.getSQLContent(df, qo);
                     if (df instanceof SQLQueryField) {
                         String df_value = (dfr.getValue() == null) ? "NULL" : dfr.getValue().toString();
-                        content = qo.getFieldAlias(df.getParentDisplay().getElementName() + ".SUBQUERYFIELD_" +
-                                                          df.getId() + "." + df_value);
+                        content = getSubqueryFieldColumn(qo, df.getParentDisplay().getElementName() + ".SUBQUERYFIELD_" +
+                                                             df.getId() + "." + df_value);
                     }
 
                     select.append((added.size() == 0) ? "SELECT " : ", ");
                     select.append(content);
                     select.append(" AS ");
 
-                    SchemaElementI se = df.getParentDisplay().getSchemaElement();
-                    if (se.getFullXMLName().equalsIgnoreCase(this.getRootElement().getFullXMLName())) {
-                        select.append(DisplayFieldAliasCache.getAlias(dfrRowID));
-                    }else{
-                        select.append(DisplayFieldAliasCache.getAlias(dfr.getElementSQLName() + "_" + dfrRowID));
-                    }
+                    select.append(DisplayFieldAliasCache.getAlias(dfr, this.getRootElement().getFullXMLName()));
                     added.add(dfr.getElementName() + dfrRowID);
                 }
 
@@ -571,7 +566,7 @@ public class DisplaySearch implements TableSearchI {
                         if (matched) {
                             String df_value = (dfr.getValue() == null) ? "NULL" : dfr.getValue().toString();
 
-                            content = qo.getFieldAlias(df.getParentDisplay().getElementName() + ".SUBQUERYFIELD_" + df.getId() + "." + df_value);
+                            content = getSubqueryFieldColumn(qo, df.getParentDisplay().getElementName() + ".SUBQUERYFIELD_" + df.getId() + "." + df_value);
                         } else {
                             content = "1";
                         }
@@ -690,7 +685,9 @@ public class DisplaySearch implements TableSearchI {
 
             StringBuilder orderByClause = new StringBuilder();
             for (Map.Entry<String, String> entry : inClauses.entrySet()) {
-                String values = entry.getValue();
+                // The values come from stored searches and requests as well as from addInClause, so they are put in
+                // the quoted form here, where they go into the SQL.
+                String values = SearchSqlValidator.inClauseValues(entry.getValue());
                 sb2.append(" RIGHT JOIN (SELECT * FROM stringstosortedtable(").append(values);
                 sb2.append(")) AS search").append(inCounter);
 
@@ -872,6 +869,11 @@ public class DisplaySearch implements TableSearchI {
             }
         }
         return al;
+    }
+
+    // The raw value is checked first, so values that differ only in case or punctuation keep their own columns.
+    private static String getSubqueryFieldColumn(final QueryOrganizer qo, final String xmlPath) {
+        return StringUtils.defaultIfBlank(qo.getSubqueryFieldAlias(xmlPath), qo.getFieldAlias(xmlPath));
     }
 
     public String getSQLContent(DisplayField df2, QueryOrganizer qo) throws FieldNotFoundException {
@@ -1253,34 +1255,7 @@ public class DisplaySearch implements TableSearchI {
     }
 
     public void addInClause(String fields, String commaDelimitedValues) {
-        commaDelimitedValues = StringUtils.replace(commaDelimitedValues, "\r\n,", ",");
-        commaDelimitedValues = StringUtils.replace(commaDelimitedValues, ",\r\n", ",");
-        commaDelimitedValues = StringUtils.replace(commaDelimitedValues, "\"", "");
-        commaDelimitedValues = StringUtils.replace(commaDelimitedValues, "'", "");
-        commaDelimitedValues = StringUtils.replace(commaDelimitedValues, "\r\n", ",");
-
-        StringBuilder sb = new StringBuilder();
-        int counter = 0;
-        for (final String s : XftStringUtils.CommaDelimitedStringToArrayList(commaDelimitedValues)) {
-            if (!s.trim().contains(" ")) {
-                if (counter++ != 0) {
-                    sb.append(",\"").append(s.trim()).append("\"");
-                } else {
-                    sb.append("\"").append(s.trim()).append("\"");
-                }
-            } else {
-                for (final String s2 : XftStringUtils.DelimitedStringToArrayList(s.trim(), " ")) {
-                    if (counter++ != 0) {
-                        sb.append(",\"").append(s2.trim()).append("\"");
-                    } else {
-                        sb.append("\"").append(s2.trim()).append("\"");
-                    }
-                }
-            }
-        }
-
-        commaDelimitedValues = "'{" + sb.toString() + "}'";
-        inClauses.put(fields, commaDelimitedValues);
+        inClauses.put(fields, SearchSqlValidator.toInClauseValues(commaDelimitedValues));
     }
 
 

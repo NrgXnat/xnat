@@ -17,7 +17,12 @@ import java.lang.annotation.Target;
 
 /**
  * The Interface XnatTask.
+ *
+ * @deprecated Use {@link org.nrg.framework.node.NodeLockService}: {@code runOnce} for periodic work that one node
+ * runs per cycle, or {@code registerLeader} for work that one node holds. Both move to another node when one goes
+ * down. Kept for plugins for now, and will be removed in a later release.
  */
+@Deprecated
 @Documented
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.TYPE)

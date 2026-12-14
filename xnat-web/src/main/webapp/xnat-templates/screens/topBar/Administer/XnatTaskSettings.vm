@@ -1,5 +1,5 @@
 <!-- Sequence: 19 -->
-#if ($user.isSiteAdmin())
+#if ($isSiteAdmin)
     <li id="view-task-settings">
         <a href="${SITE_ROOT}/app/template/Page.vm?view=admin/tasks">XNAT Task Settings</a>
     </li>

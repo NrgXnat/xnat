@@ -13,6 +13,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.nrg.xdat.XDAT;
 import org.nrg.xft.XFTTable;
 import org.nrg.xft.exception.DBPoolException;
+import org.nrg.xft.search.SQLClause;
 import org.nrg.xft.security.UserI;
 import org.restlet.Context;
 import org.restlet.data.MediaType;
@@ -26,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.sql.SQLException;
+import java.sql.Types;
 
 public class WorkflowEventResource extends AutomationResource {
 
@@ -71,9 +73,11 @@ public class WorkflowEventResource extends AutomationResource {
 
     private XFTTable getEventsTable() throws SQLException, DBPoolException {
         final String workflowQuery = XDAT.getContextService().getBean("populateEventsQuery", String.class);
-        final String eventSpecCriteria = XDAT.getContextService().getBean("eventSpecCriteria", String.class);
-        final String query = workflowQuery + (StringUtils.isBlank(_spec) ? "" : eventSpecCriteria.formatted(_spec));
-        final XFTTable table = XFTTable.Execute(query, getUser().getDBName(), userName);
+        final String eventSpecCriteria = XDAT.getContextService().getBean("boundEventSpecCriteria", String.class);
+        // The event name comes from the URL. It is bound as the LIKE pattern and never written into the SQL.
+        final XFTTable table = StringUtils.isBlank(_spec)
+                               ? XFTTable.Execute(workflowQuery, getUser().getDBName(), userName)
+                               : XFTTable.ExecutePS(workflowQuery + eventSpecCriteria, new SQLClause.ParamValue("%" + _spec + "%", Types.VARCHAR));
         table.sort("event_label", "ASC");
         return table;
     }

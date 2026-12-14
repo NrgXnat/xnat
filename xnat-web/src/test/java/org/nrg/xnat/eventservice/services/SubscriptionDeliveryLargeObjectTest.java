@@ -23,6 +23,7 @@ import org.nrg.xnat.eventservice.model.SubscriptionCreator;
 import org.nrg.xnat.eventservice.model.SubscriptionDelivery;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
 import org.testcontainers.DockerClientFactory;
@@ -45,10 +46,12 @@ import static org.nrg.xnat.eventservice.entities.TimedEventStatusEntity.Status.S
  * uses. A delivery's action inputs are a {@code @Lob}, which PostgreSQL stores as a large object, so an UPDATE that
  * writes the column creates a new large object and leaves the old one unreferenced. The test is deliberately not
  * transactional, so each service call is its own transaction, as when the Event Service processes an event: create()
- * saves the delivery and its first two statuses together, and each later status is saved on its own.
+ * saves the delivery and its first two statuses together, and each later status is saved on its own. Because its rows
+ * are committed, the test closes the shared context when it's done, so later test classes don't see them.
  */
 @RunWith(SpringJUnit4ClassRunner.class)
 @ContextConfiguration(classes = EventServiceTestConfig.class)
+@DirtiesContext
 public class SubscriptionDeliveryLargeObjectTest {
     @Autowired
     private SubscriptionDeliveryEntityService subscriptionDeliveryEntityService;

@@ -79,11 +79,30 @@ public class DicomEditParseTreeVisitor extends DE6ParserBaseVisitor<Value> {
     @Override
     public Value visitScript(DE6Parser.ScriptContext ctx) {
         logger.debug("Encountered script.");
-        for (int i = 0; i < ctx.statement().size(); i++) {
-            logger.debug("visit statement " + i + ": " + ctx.statement(i).getText());
-            this.visit(ctx.statement(i));
+        final List<DE6Parser.StatementContext> statements = ctx.statement();
+        int i = 0;
+        while (i < statements.size()) {
+            final List<TagPath> deletions = new ArrayList<>();
+            while (i < statements.size() && getDelete(statements.get(i)) != null) {
+                deletions.add(getTagPath(getDelete(statements.get(i++))));
+            }
+            if (deletions.isEmpty()) {
+                logger.debug("visit statement " + i + ": " + statements.get(i).getText());
+                this.visit(statements.get(i++));
+            } else {
+                logger.debug("Encountered {} consecutive deletions", deletions.size());
+                dicomObject.delete(deletions);
+            }
         }
         return new ConstantValue(null);
+    }
+
+    private static DE6Parser.DeleteContext getDelete(final DE6Parser.StatementContext statement) {
+        return statement.action() != null ? statement.action().delete() : null;
+    }
+
+    private TagPath getTagPath(final DE6Parser.DeleteContext delete) {
+        return (TagPath) visit(delete.lvalue()).asObject();
     }
 
     @Override

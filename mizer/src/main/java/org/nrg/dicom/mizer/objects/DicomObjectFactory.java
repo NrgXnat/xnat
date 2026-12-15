@@ -687,6 +687,17 @@ public class DicomObjectFactory {
 
         /**
          * {@inheritDoc}
+         * <p>
+         * Visits all tags once, testing each against every tagPath.
+         */
+        @Override
+        public void delete(final List<TagPath> tagPathsToDelete) {
+            deleteVisitor.setTagPathsToDelete(tagPathsToDelete);
+            deleteVisitor.visit(this);
+        }
+
+        /**
+         * {@inheritDoc}
          */
         @Override
         public void deleteEmptyPrivateBlocks() {

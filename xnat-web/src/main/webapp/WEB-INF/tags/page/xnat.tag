@@ -414,13 +414,7 @@ ${bodyTop}
                         <!-- Sequence: 10 -->
                         <!-- allowGuest: true -->
                         <li>
-                            <a href="https://wiki.xnat.org/display/XTOOLS/XNAT+Desktop" target="_blank">XNAT Desktop (XND)</a>
-                        </li>
-                        <li>
-                            <a href="http://nrg.wustl.edu/software/dicom-browser/" target="_blank">DICOM Browser</a>
-                        </li>
-                        <li>
-                            <a href="https://wiki.xnat.org/display/XTOOLS" target="_blank">Command Prompt Tools</a>
+                            <a href="https://download.xnat.org/desktop-client" target="_blank">XNAT Desktop Client</a>
                         </li>
                     </ul>
                 </li>

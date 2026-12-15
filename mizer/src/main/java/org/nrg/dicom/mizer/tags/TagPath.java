@@ -30,6 +30,8 @@ public class TagPath  implements Comparable<TagPath> {
     private String path;
     private String regex;
     private Pattern pattern;
+    private String requiredText;
+    private boolean requiredTextKnown;
     private static final Logger logger = LoggerFactory.getLogger(TagPath.class);
 
     public TagPath( TagPath path) {
@@ -55,6 +57,7 @@ public class TagPath  implements Comparable<TagPath> {
     public TagPath addTag(Tag tag) {
         path = null;
         regex = null;
+        requiredTextKnown = false;
         tags.add( tag);
         return this;
     }
@@ -62,6 +65,7 @@ public class TagPath  implements Comparable<TagPath> {
     public void addTags( List<Tag> tags) {
         path = null;
         regex = null;
+        requiredTextKnown = false;
         this.tags.addAll( tags);
     }
 
@@ -199,10 +203,39 @@ public class TagPath  implements Comparable<TagPath> {
         if(addStar){
             regex = endsWithStar ? regex: regex + ".*";
         }
+        if (!containsRequiredText(tagpath)) {
+            return false;
+        }
         if (pattern == null || !pattern.pattern().equals(regex)) {
             pattern = Pattern.compile(regex);
         }
         return pattern.matcher(tagpath).matches();
+    }
+
+    private boolean containsRequiredText(String tagpath) {
+        if (!requiredTextKnown) {
+            requiredText = computeRequiredText();
+            requiredTextKnown = true;
+        }
+        return requiredText == null || StringUtils.containsIgnoreCase(tagpath, requiredText);
+    }
+
+    /**
+     * Text that every path this one matches contains, ignoring case: the literal part of the last tag without
+     * wildcards. Null if every tag has wildcards.
+     */
+    private String computeRequiredText() {
+        for (int i = tags.size() - 1; i >= 0; i--) {
+            final Tag tag = tags.get(i) instanceof TagSequence ? ((TagSequence) tags.get(i)).getTag() : tags.get(i);
+            if (tag.getClass() == TagPublic.class && tag.isSingular()) {
+                return tag.asString();
+            }
+            if (tag.getClass() == TagPrivate.class && tag.isSingular()) {
+                final TagPrivate privateTag = (TagPrivate) tag;
+                return privateTag.getGroup() + "\"" + privateTag.getPvtCreatorID() + "\"";
+            }
+        }
+        return null;
     }
 
     private boolean isNumeric(String tagpath) {

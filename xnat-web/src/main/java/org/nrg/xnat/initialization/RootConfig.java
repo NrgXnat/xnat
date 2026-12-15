@@ -122,8 +122,8 @@ public class RootConfig extends JCacheConfigurerSupport {
     }
 
     @Bean
-    public LoggingService loggingService(final Path xnatHome) throws ParserConfigurationException, SAXException, TransformerException, IOException {
-        return new DefaultLoggingService(xnatHome, documentBuilder(), transformer(), xnatPluginBeanManager());
+    public LoggingService loggingService(final Path xnatHome, final Environment environment) throws ParserConfigurationException, SAXException, TransformerException, IOException {
+        return new DefaultLoggingService(xnatHome, documentBuilder(), transformer(), xnatPluginBeanManager(), environment);
     }
 
     @Bean

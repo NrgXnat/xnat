@@ -9,15 +9,19 @@
 
 package org.nrg.xnat.services.logging;
 
+import org.apache.commons.lang3.StringUtils;
+import org.nrg.xapi.exceptions.DataFormatException;
 import org.nrg.xapi.exceptions.NotFoundException;
 import org.nrg.xnat.services.logging.impl.AppenderHierarchy;
 import org.slf4j.event.Level;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 public interface LoggingService {
     String ADDITIVITY    = "additivity";
@@ -150,6 +154,28 @@ public interface LoggingService {
      * @throws NotFoundException If the specified logger does not exist.
      */
     Level setLoggerLevel(String loggerName, Level level) throws NotFoundException;
+
+    /**
+     * Sets the logging level for the specified logger from the level's name: TRACE, DEBUG, INFO, WARN or ERROR, in
+     * any case.
+     *
+     * @param loggerName The name of the logger for which to set the logging level.
+     * @param level      The name of the new logging level.
+     *
+     * @return The previous logging level for the specified logger.
+     *
+     * @throws DataFormatException If the level isn't one of those names. The logger's level is left unchanged.
+     * @throws NotFoundException   If the specified logger does not exist.
+     */
+    default Level setLoggerLevel(final String loggerName, final String level) throws DataFormatException, NotFoundException {
+        final String name = StringUtils.upperCase(StringUtils.trim(level));
+        final Level parsed = Arrays.stream(Level.values())
+                                   .filter(candidate -> candidate.name().equals(name))
+                                   .findFirst()
+                                   .orElseThrow(() -> new DataFormatException("Invalid logging level: " + level + ". Valid levels are: "
+                                                                              + Arrays.stream(Level.values()).map(Level::name).collect(Collectors.joining(", "))));
+        return setLoggerLevel(loggerName, parsed);
+    }
 
     /**
      * Returns a map of all loggers and the path to the current log file. Note that not all loggers necessarily have a log file, e.g.

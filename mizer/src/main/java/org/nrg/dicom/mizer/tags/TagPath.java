@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -29,10 +30,12 @@ public class TagPath  implements Comparable<TagPath> {
     private final List<Tag> tags;
     private String path;
     private String regex;
-    private Pattern pattern;
     private String requiredText;
     private boolean requiredTextKnown;
     private static final Logger logger = LoggerFactory.getLogger(TagPath.class);
+    // Shared by all TagPaths, since a script builds its tag paths again for each object it is applied to.
+    private static final Map<String, Pattern> PATTERNS = new ConcurrentHashMap<>();
+    private static final int MAX_PATTERNS = 10_000;
 
     public TagPath( TagPath path) {
         this( path.getTags());
@@ -180,16 +183,14 @@ public class TagPath  implements Comparable<TagPath> {
         // sometimes the regex has a special char in it that makes it more then 8 chars
         // But it often needs to do actual regex
         // FYI, switching to equals or contains when possible changed a 26 second upload to 18 seconds.
-        if (regex == null) {
-            regex = computeRegex();
-        }
-        boolean endsWithStar = regex.endsWith(".*");
+        String currentRegex = getRegex();
+        boolean endsWithStar = currentRegex.endsWith(".*");
         int tagLength = tagpath.length();
-        int regexLength = regex.length();
+        int regexLength = currentRegex.length();
 
-        String localRegex = regex;
+        String localRegex = currentRegex;
         if(regexLength == 10 && endsWithStar) {
-            localRegex = regex.substring(0,8);
+            localRegex = currentRegex.substring(0,8);
         }
 
         if(isNumeric(localRegex)){
@@ -200,16 +201,25 @@ public class TagPath  implements Comparable<TagPath> {
             }
         }
 
-        if(addStar){
-            regex = endsWithStar ? regex: regex + ".*";
+        if(addStar && !endsWithStar){
+            currentRegex = currentRegex + ".*";
+            regex = currentRegex;
         }
         if (!containsRequiredText(tagpath)) {
             return false;
         }
-        if (pattern == null || !pattern.pattern().equals(regex)) {
-            pattern = Pattern.compile(regex);
+        return compile(currentRegex).matcher(tagpath).matches();
+    }
+
+    private static Pattern compile(String regex) {
+        final Pattern pattern = PATTERNS.get(regex);
+        if (pattern != null) {
+            return pattern;
         }
-        return pattern.matcher(tagpath).matches();
+        if (PATTERNS.size() >= MAX_PATTERNS) {
+            PATTERNS.clear();
+        }
+        return PATTERNS.computeIfAbsent(regex, Pattern::compile);
     }
 
     private boolean containsRequiredText(String tagpath) {

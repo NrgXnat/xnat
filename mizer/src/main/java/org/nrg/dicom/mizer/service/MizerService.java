@@ -141,8 +141,13 @@ public interface MizerService {
     List<Mizer> getMizers() throws MizerException;
 
     /**
-     *  Set a context that the service will reuse on every encounter.
+     *  Set a context that the service will reuse every time this same context object is passed in.
      *  Some Mizers need to retain state between encounters and can not reset.
+     *
+     *  Contexts are matched by instance, not by {@code equals}: pass this same object to the anonymize methods and to
+     *  {@link #removeContext(MizerContext)}. An equal context built separately, such as a second result of
+     *  {@code createContext(...)} with the same arguments, isn't matched: anonymizing with it doesn't reuse this
+     *  context's state, and removing it leaves this one set.
      *
      *  If there are multiple Mizers that can handle this context, the service will choose one and will use it
      *  consistently for all encounters.  Which Mizer that is chosen is service-implementation specific.
@@ -155,10 +160,12 @@ public interface MizerService {
     boolean setContext( MizerContext context);
 
     /**
-     * Remove a context (see setContext).
+     * Remove a context (see setContext). Pass the same object that was set: an equal context built separately
+     * removes nothing.
      *
      * @param context
-     * @return true if the context was found and removed, false otherwise.
+     * @return true if the service has a Mizer that handles this context, whether or not the context was set; false
+     *         otherwise.
      */
     boolean removeContext( MizerContext context);
 

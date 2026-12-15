@@ -1,5 +1,6 @@
 package org.nrg.dicom.dicomedit.mizer;
 
+import com.google.common.base.Equivalence;
 import org.nrg.dicom.dicomedit.DE6Script;
 import org.nrg.dicom.dicomedit.BaseScriptApplicator;
 import org.nrg.dicom.dicomedit.VersionManager;
@@ -33,7 +34,10 @@ public class DE6Mizer extends AbstractMizer {
     private static final List<VersionString> supportedVersions = VersionManager.getInstance().getSupportedVersionStrings().stream().map(VersionString::new).collect(Collectors.toList());
     private static final Logger              logger            = LoggerFactory.getLogger(DE6Mizer.class);
 
-    private final Map<MizerContextWithScript, BaseScriptApplicator> _contextMap;
+    // Keyed by the context object that was set, not by an equal one. Two operations on the same project, subject,
+    // session, and script build equal contexts and can run on separate threads, and an applicator keeps state while
+    // it runs, so each operation keeps its own.
+    private final Map<Equivalence.Wrapper<MizerContextWithScript>, BaseScriptApplicator> _contextMap;
 
     @Autowired
     public DE6Mizer() {
@@ -107,19 +111,22 @@ public class DE6Mizer extends AbstractMizer {
     }
 
     private BaseScriptApplicator getScriptApplicator(MizerContextWithScript context) throws MizerException {
-        return _contextMap.containsKey(context)
-               ? _contextMap.get(context)
-               : BaseScriptApplicator.getInstance(context);
+        final BaseScriptApplicator cached = _contextMap.get(key(context));
+        return cached != null ? cached : BaseScriptApplicator.getInstance(context);
     }
 
     @Override
     public void setContext( MizerContextWithScript context) throws MizerException {
-        _contextMap.putIfAbsent(context, BaseScriptApplicator.getInstance(context));
+        _contextMap.putIfAbsent(key(context), BaseScriptApplicator.getInstance(context));
     }
 
     @Override
     public void removeContext( MizerContextWithScript context) {
-        _contextMap.remove( context);
+        _contextMap.remove( key(context));
+    }
+
+    private static Equivalence.Wrapper<MizerContextWithScript> key(final MizerContextWithScript context) {
+        return Equivalence.identity().wrap(context);
     }
 
     @Override

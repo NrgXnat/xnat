@@ -91,7 +91,6 @@ public class CSVPresenter extends PresentationA {
 				if ("ID".equals(value)){
 					// Workaround for MS SYLK issue:
 					// http://support.microsoft.com/kb/215591
-					// http://nrg.wustl.edu/fogbugz/default.php?418
 					value = value.toLowerCase();
 				}
 				columnHeaders.add(value);

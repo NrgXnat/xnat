@@ -168,9 +168,9 @@ public interface LoggingService {
      * @throws NotFoundException   If the specified logger does not exist.
      */
     default Level setLoggerLevel(final String loggerName, final String level) throws DataFormatException, NotFoundException {
-        final String name = StringUtils.upperCase(StringUtils.trim(level));
+        final String name = StringUtils.trim(level);
         final Level parsed = Arrays.stream(Level.values())
-                                   .filter(candidate -> candidate.name().equals(name))
+                                   .filter(candidate -> candidate.name().equalsIgnoreCase(name))
                                    .findFirst()
                                    .orElseThrow(() -> new DataFormatException("Invalid logging level: " + level + ". Valid levels are: "
                                                                               + Arrays.stream(Level.values()).map(Level::name).collect(Collectors.joining(", "))));

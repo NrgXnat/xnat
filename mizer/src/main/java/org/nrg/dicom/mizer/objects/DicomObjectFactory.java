@@ -38,7 +38,9 @@ import java.nio.file.Files;
 import java.time.Period;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -687,13 +689,28 @@ public class DicomObjectFactory {
 
         /**
          * {@inheritDoc}
-         * <p>
-         * Visits all tags once, testing each against every tagPath.
          */
         @Override
         public void delete(final List<TagPath> tagPathsToDelete) {
-            deleteVisitor.setTagPathsToDelete(tagPathsToDelete);
-            deleteVisitor.visit(this);
+            // The visitor needs distinct objects, so a tagPath listed again starts another visit.
+            final Set<TagPath> visit = Collections.newSetFromMap(new IdentityHashMap<>());
+            int start = 0;
+            for (int i = 0; i < tagPathsToDelete.size(); i++) {
+                if (!visit.add(tagPathsToDelete.get(i))) {
+                    deleteInOneVisit(tagPathsToDelete.subList(start, i));
+                    visit.clear();
+                    visit.add(tagPathsToDelete.get(i));
+                    start = i;
+                }
+            }
+            deleteInOneVisit(tagPathsToDelete.subList(start, tagPathsToDelete.size()));
+        }
+
+        private void deleteInOneVisit(final List<TagPath> tagPaths) {
+            if (!tagPaths.isEmpty()) {
+                deleteVisitor.setTagPathsToDelete(tagPaths);
+                deleteVisitor.visit(this);
+            }
         }
 
         /**

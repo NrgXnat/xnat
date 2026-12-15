@@ -1,12 +1,16 @@
 package org.nrg.dicom.mizer.objects;
 
 import org.apache.commons.lang3.StringUtils;
+import org.dcm4che3.data.Attributes;
+import org.dcm4che3.data.VR;
 import org.junit.Test;
 import org.nrg.dicom.mizer.exceptions.MizerException;
 import org.nrg.dicom.mizer.tags.TagPath;
 import org.nrg.dicom.mizer.tags.TagPrivate;
 import org.nrg.dicom.mizer.tags.TagPublic;
 import org.nrg.dicom.mizer.tags.TagSequence;
+
+import java.util.Arrays;
 
 import static org.junit.Assert.*;
 import static org.nrg.dicom.mizer.TestUtils.put;
@@ -346,6 +350,30 @@ public class TestDicomObjectI {
         assertArrayEquals(new int[]{pb3_1.tag[0],pb3_1.tag[1],pb3_1.tag[2],pb3_1.tag[3],pb3_1.tag[4]},
                 dobj.resolveTagPath(tp).get());
 
+    }
+
+    @Test
+    public void testDeleteListWithTagPathTwice() {
+        final TagPath firstItem = new TagPath(new TagSequence(new TagPublic("0008", "1110"), "0"));
+        final DicomObjectFactory.MizerDicomObject oneAtATime = new DicomObjectFactory.MizerDicomObject(referencedSeries());
+        oneAtATime.delete(firstItem);
+        oneAtATime.delete(firstItem);
+
+        final TagPath sameFirstItem = new TagPath(new TagSequence(new TagPublic("0008", "1110"), "0"));
+        final DicomObjectFactory.MizerDicomObject together = new DicomObjectFactory.MizerDicomObject(referencedSeries());
+        together.delete(Arrays.asList(sameFirstItem, sameFirstItem));
+
+        assertEquals(oneAtATime.getAttributes(), together.getAttributes());
+    }
+
+    private static Attributes referencedSeries() {
+        final Attributes instance = new Attributes();
+        instance.setString(0x00081150, VR.UI, "1.2.3");
+        final Attributes series = new Attributes();
+        series.newSequence(0x00081115, 1).add(instance);
+        final Attributes study = new Attributes();
+        study.newSequence(0x00081110, 1).add(series);
+        return study;
     }
 
 }

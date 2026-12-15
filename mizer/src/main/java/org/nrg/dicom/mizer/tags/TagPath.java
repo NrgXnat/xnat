@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -28,6 +29,7 @@ public class TagPath  implements Comparable<TagPath> {
     private final List<Tag> tags;
     private String path;
     private String regex;
+    private Pattern pattern;
     private static final Logger logger = LoggerFactory.getLogger(TagPath.class);
 
     public TagPath( TagPath path) {
@@ -197,7 +199,10 @@ public class TagPath  implements Comparable<TagPath> {
         if(addStar){
             regex = endsWithStar ? regex: regex + ".*";
         }
-        return tagpath.matches(regex);
+        if (pattern == null || !pattern.pattern().equals(regex)) {
+            pattern = Pattern.compile(regex);
+        }
+        return pattern.matcher(tagpath).matches();
     }
 
     private boolean isNumeric(String tagpath) {

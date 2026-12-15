@@ -55,8 +55,8 @@ $(function(){
         },
         messages: {
             noData: '' +
-            'There are no plugins installed in this XNAT. Try searching for plugins on ' +
-            '<a href="http://marketplace.xnat.org/plugins/" title="XNAT Marketplace" target="_blank">XNAT Marketplace</a>.',
+            'There are no plugins installed in this XNAT. Plugins are listed on the ' +
+            '<a href="https://www.xnat.org/download/#plugins" title="XNAT plugins" target="_blank">XNAT download page</a>.',
             error: 'An error occurred retrieving information for installed plugins.'
         }
     }).render('div#plugin-table-container');

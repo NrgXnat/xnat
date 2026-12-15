@@ -39,8 +39,24 @@ public interface Mizer extends Comparable<Mizer> {
      */
     AnonymizationResult anonymize(DicomObjectI dobj, MizerContext context) throws MizerException;
 
+    /**
+     * Prepares this Mizer to anonymize with the given context, and keeps what it prepared until the context is removed.
+     * Contexts are matched by instance, not by {@code equals}: pass this same object to
+     * {@link #anonymize(DicomObjectI, MizerContext)} and {@link #removeContext(MizerContextWithScript)}. An equal
+     * context built separately isn't matched.
+     *
+     * @param context The context to prepare.
+     *
+     * @throws MizerException If this Mizer can't prepare the context, for example because its script doesn't parse.
+     */
     void setContext(MizerContextWithScript context) throws MizerException;
 
+    /**
+     * Removes a context set with {@link #setContext(MizerContextWithScript)}. Pass the same object that was set: an
+     * equal context built separately removes nothing.
+     *
+     * @param context The context to remove.
+     */
     void removeContext( MizerContextWithScript context);
 
     /**

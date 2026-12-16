@@ -84,9 +84,11 @@ XNAT.app.prearchiveActions={
 	move:function(proj){
 		this.newProj=proj;
 		this.moveCallback={
+            // The server answers with a 301 to the session in its new project. The XHR follows that redirect, so
+            // this runs with the session itself as the response: go to its details page.
             success:function(o){
         		closeModalPanel("move_p");
-        		window.location=o.responseText;
+        		window.location=serverRoot+"/REST/prearchive/projects/"+ proj + "/"+ $('#timestampString').val() +"/" + $('#folderString').val()+"?format=html&screen=PrearchiveDetails.vm&popup=false";
         	},
             failure:function(o){
         		closeModalPanel("move_p");

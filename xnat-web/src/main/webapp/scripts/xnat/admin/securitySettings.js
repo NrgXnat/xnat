@@ -77,7 +77,7 @@ console.log('securitySettings.js');
         function showResourceInfo(){
             var infoMessage = spawn('!',[
                 spawn('p','Setting this to "Allow" will mean that resources specified in the whitelist below will be rendered by your web browser. Rendering includes execution of any code that might be present. For example, that might include javascript within an html file. This setting should only be enabled if you trust all sources of the resources you include in the whitelist below. If set to "Do Not Allow", resources will be downloaded without being rendered in the page.'),
-                spawn('p','For a more complete description, please read the article <a href="https://wiki.xnat.org/documentation/xnat-administration/how-to-restrict-rendering-of-xnat-resources" target="_new">How To Restrict Rendering of XNAT Resources</a>. This article also includes a list of all supported mime types.</p>')
+                spawn('p','For a more complete description, please read the article <a href="https://www.xnat.org/docs/admin/restrict-rendering" target="_new">How To Restrict Rendering of XNAT Resources</a>. This article also includes a list of all supported mime types.</p>')
             ]);
 
             XNAT.dialog.open({

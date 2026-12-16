@@ -36,9 +36,9 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 /**
- * The test scripts here are based on the script language documentation at:
- * http://nrg.wustl.edu/projects/DICOM/AnonScript.jsp
- * since that's the closest thing to a spec that exists.
+ * The test scripts here are based on the script language documentation that
+ * was published as AnonScript.jsp on the old NRG website, since that's the
+ * closest thing to a spec that exists.
  * Note that this package uses MessageFormat instead of Formatter, so the
  * formatting string syntax has changed from the original DicomBrowser code.
  *

@@ -1888,7 +1888,7 @@ then adds any subsequent strings to a block of text to use as a pop-over.
 ## ---- Pipeline Email Notification List Manager ----
 ## Each pipeline should be able to have its own notification list defined by the project owner upon installing a pipeline.
 ## Each execution will draw from this list, and also allow users to add additional emails to that specific execution.
-## Function borrowed from Project notifications list by Tim at https://bitbucket.org/nrg/xnat_builder_1_6dev/src/35795656eaa61c9666b92f195ac6d0a85e6e164c/plugin-resources/webapp/xnat-templates/screens/xnat_projectData/report/manage_tab/notifs.vm?at=default
+## Function borrowed from Project notifications list by Tim (xnat_projectData/report/manage_tab/notifs.vm in the XNAT 1.6 builder).
 
 #macro( pipelineEmailNotif $generalEmailFile $specificEmailFile)
 <table id="notif_script_table">

@@ -62,7 +62,7 @@ class XnatPluginInfoTask extends DefaultTask {
                 properties."xnat.plugin.build.repo" = remote
             }
         } catch (IllegalArgumentException e) {
-            // TODO: Would be nice to add support for remote and revision from Mercurial, e.g.: https://bitbucket.org/aragost/javahg
+            // TODO: Would be nice to add support for remote and revision from Mercurial.
             logger.info("No revision or remote information found: ${e.message}")
         }
         properties."xnat.plugin.build.version" = project.version

@@ -414,6 +414,9 @@ ${bodyTop}
                         <!-- Sequence: 10 -->
                         <!-- allowGuest: true -->
                         <li>
+                            <a href="https://www.xnat.org/docs/tools" target="_blank">XNAT Tools</a>
+                        </li>
+                        <li>
                             <a href="https://download.xnat.org/desktop-client" target="_blank">XNAT Desktop Client</a>
                         </li>
                     </ul>
@@ -424,7 +427,7 @@ ${bodyTop}
                         <!-- Sequence: 10 -->
                         <!-- Home/Default -->
                         <li><a href="${SITE_ROOT}/app/template/ReportIssue.vm">Report a Problem</a></li>
-                        <li><a href="http://wiki.xnat.org" target="_blank">Documentation</a></li>
+                        <li><a href="https://www.xnat.org/docs" target="_blank">Documentation</a></li>
                     </ul>
                 </li>
             </ul>

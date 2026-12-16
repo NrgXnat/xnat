@@ -90,9 +90,29 @@ public class AutomationConfig {
                 WHERE total > 1""";
     }
 
+    /**
+     * The criterion as earlier releases wrote it, with a place for the event name to be filled in.
+     *
+     * @deprecated XNAT now runs {@link #boundEventSpecCriteria()}, which binds the name instead. This bean is kept
+     *     so that code built against an earlier release still finds it. Filling it in writes the name into the
+     *     statement, which is what the bound form replaces.
+     *
+     * @return The criterion, with a place for the event name.
+     */
+    @Deprecated
     @Bean
     public String eventSpecCriteria() {
         return " AND event_id LIKE '%%%s%%'";
+    }
+
+    /**
+     * The criterion XNAT runs. Its one parameter is the LIKE pattern, which the caller binds.
+     *
+     * @return The criterion, with a placeholder for the event name.
+     */
+    @Bean
+    public String boundEventSpecCriteria() {
+        return " AND event_id LIKE ?";
     }
 
     @Bean

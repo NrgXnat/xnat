@@ -25,6 +25,7 @@ import ch.qos.logback.core.util.StatusPrinter;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
@@ -42,12 +43,17 @@ import org.nrg.framework.beans.Beans;
 import org.nrg.framework.beans.XnatPluginBean;
 import org.nrg.framework.beans.XnatPluginBeanManager;
 import org.nrg.framework.utilities.BasicXnatResourceLocator;
+import org.nrg.xapi.exceptions.DataFormatException;
 import org.nrg.xapi.exceptions.NotFoundException;
 import org.nrg.xnat.services.logging.LoggingService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.event.Level;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.EnumerablePropertySource;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.PropertySource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
@@ -120,8 +126,15 @@ public class DefaultLoggingService implements LoggingService {
     // can be inserted after the timestamp regardless of its format.
     private static final Pattern DATE_CONVERSION        = Pattern.compile("%d(?:ate)?(?:\\{[^}]*\\})?");
 
+    /**
+     * Prefix of the properties that set a logger's level, as {@code logging.level.<logger>=<level>}, for example in
+     * {@code xnat-conf.properties}. They're applied after logback.xml and the plugins' logging configurations, and again
+     * on {@link #reset()}.
+     */
+    static final String LEVEL_PROPERTY_PREFIX = "logging.level.";
+
     @Autowired
-    public DefaultLoggingService(final Path xnatHome, final DocumentBuilder builder, final Transformer transformer, final XnatPluginBeanManager beans) throws IOException, SAXException {
+    public DefaultLoggingService(final Path xnatHome, final DocumentBuilder builder, final Transformer transformer, final XnatPluginBeanManager beans, final Environment environment) throws IOException, SAXException {
         INSTANCE = this;
 
         _xnatHome    = xnatHome;
@@ -167,6 +180,9 @@ public class DefaultLoggingService implements LoggingService {
         }
 
         redirectToConsoleIfRequested();
+
+        _configuredLevels = configuredLevels(environment);
+        applyLevels(_configuredLevels, this);
     }
 
     public static LoggingService getInstance() {
@@ -183,6 +199,7 @@ public class DefaultLoggingService implements LoggingService {
             _initializer.configureByResource(_primaryLogConfiguration.getURL());
             attachPluginLogConfigurations();
             redirectToConsoleIfRequested();
+            applyLevels(_configuredLevels, this);
             return new ArrayList<>(getConfigurationResources().values());
         } catch (JoranException | IOException e) {
             log.error("An error occurred trying to reset the logging configurations. I'm not sure what this means for logging on this server.", e);
@@ -851,6 +868,61 @@ public class DefaultLoggingService implements LoggingService {
         return ObjectUtils.identityToString(runnable) + ":" + Thread.currentThread().getName();
     }
 
+    /**
+     * Reads the {@link #LEVEL_PROPERTY_PREFIX} properties from the environment, keyed by logger name. A property that
+     * names no logger, or whose value can't be read, is skipped with a warning.
+     */
+    static Map<String, String> configuredLevels(final Environment environment) {
+        final Set<String> properties = new TreeSet<>();
+        try {
+            if (environment instanceof ConfigurableEnvironment) {
+                for (final PropertySource<?> source : ((ConfigurableEnvironment) environment).getPropertySources()) {
+                    if (source instanceof EnumerablePropertySource) {
+                        Arrays.stream(((EnumerablePropertySource<?>) source).getPropertyNames())
+                              .filter(property -> property.startsWith(LEVEL_PROPERTY_PREFIX))
+                              .forEach(properties::add);
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("Couldn't read every {}* property; using those found so far.", LEVEL_PROPERTY_PREFIX, e);
+        }
+
+        final Map<String, String> levels = new TreeMap<>();
+        for (final String property : properties) {
+            final String loggerName = StringUtils.trim(StringUtils.removeStart(property, LEVEL_PROPERTY_PREFIX));
+            if (StringUtils.isEmpty(loggerName)) {
+                log.warn("Ignoring the property \"{}\", which names no logger.", property);
+                continue;
+            }
+            try {
+                levels.put(loggerName, environment.getProperty(property));
+            } catch (RuntimeException e) {
+                log.warn("Ignoring the property \"{}\", whose value can't be read: {}", property, e.getMessage());
+            }
+        }
+        return levels;
+    }
+
+    /**
+     * Sets each logger's level through {@link LoggingService#setLoggerLevel(String, String)}. An entry that fails
+     * is skipped with a warning and leaves its logger unchanged.
+     */
+    static void applyLevels(final Map<String, String> levels, final LoggingService service) {
+        final List<String> applied = new ArrayList<>();
+        levels.forEach((loggerName, level) -> {
+            try {
+                service.setLoggerLevel(loggerName, level);
+                applied.add(loggerName + "=" + level);
+            } catch (DataFormatException | NotFoundException | RuntimeException e) {
+                log.warn("Ignoring the property \"{}{}\": {}", LEVEL_PROPERTY_PREFIX, loggerName, e.getMessage());
+            }
+        });
+        if (!applied.isEmpty()) {
+            log.info("Set logging levels from {}* properties: {}", LEVEL_PROPERTY_PREFIX, String.join(", ", applied));
+        }
+    }
+
     private static Level getSlf4jLevel(final ch.qos.logback.classic.Level level) {
         switch (level.toInt()) {
             case ch.qos.logback.classic.Level.WARN_INT:
@@ -910,4 +982,6 @@ public class DefaultLoggingService implements LoggingService {
     private final Map<String, StopWatch>   _runnableTasks;
     private final LoggerContext            _context;
     private final ContextInitializer       _initializer;
+    @Getter(AccessLevel.NONE)
+    private final Map<String, String>      _configuredLevels;
 }

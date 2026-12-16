@@ -860,9 +860,11 @@ public class BaseXnatSubjectdata extends AutoXnatSubjectdata implements Archivab
 	// XNAT-2865 - Function performs case insensitive search for subject
     public static XnatSubjectdata GetSubjectByProjectIdentifierCaseInsensitive(String project, String identifier, UserI user, boolean preLoad){
         try{
-            String id = (String)PoolDBUtils.ReturnStatisticQuery("SELECT id, label, project FROM xnat_subjectdata WHERE LOWER(project) = '" + project.toLowerCase() + "' AND LOWER(label) = '" + identifier.toLowerCase() + "';", "id", null, null);
+            // The project and the label are bound, lowercased here to compare with LOWER() in the queries.
+            final org.springframework.jdbc.core.namedparam.MapSqlParameterSource parameters = new org.springframework.jdbc.core.namedparam.MapSqlParameterSource("project", project.toLowerCase()).addValue("label", identifier.toLowerCase());
+            String id = firstId("SELECT id FROM xnat_subjectdata WHERE LOWER(project) = :project AND LOWER(label) = :label", parameters);
             if(id == null){
-                id = (String)PoolDBUtils.ReturnStatisticQuery("SELECT subject_id AS id, label, project FROM xnat_projectParticipant WHERE LOWER(project) = '" + project.toLowerCase() + "' AND LOWER(label) = '" + identifier.toLowerCase() + "';", "id", null, null);
+                id = firstId("SELECT subject_id FROM xnat_projectParticipant WHERE LOWER(project) = :project AND LOWER(label) = :label", parameters);
             }
             if(id == null){
                 return null;
@@ -872,6 +874,20 @@ public class BaseXnatSubjectdata extends AutoXnatSubjectdata implements Archivab
            logger.debug("Unable to find subject.",e);
            return null;
         }
+    }
+
+    /**
+     * Runs one of the case-insensitive lookups and returns the first ID it finds. Labels that differ only in case can
+     * all match, so there may be more than one.
+     *
+     * @param sql        The query, with the parameters <b>:project</b> and <b>:label</b>.
+     * @param parameters The values, lowercased.
+     *
+     * @return The first ID found, or null if there is none.
+     */
+    private static String firstId(final String sql, final org.springframework.jdbc.core.namedparam.MapSqlParameterSource parameters) {
+        final List<String> found = XDAT.getNamedParameterJdbcTemplate().queryForList(sql, parameters, String.class);
+        return found.isEmpty() ? null : found.get(0);
     }
 
     @Nullable
@@ -1436,10 +1452,28 @@ public class BaseXnatSubjectdata extends AutoXnatSubjectdata implements Archivab
     	return OmUtils.cleanValue(value);
     }
 
+	/**
+	 * Checks the label a subject's share is being saved with, unless the subject's stored share in that project already
+	 * has exactly that label. Only a new or changed label is refused, as for an experiment's share: see
+	 * {@link BaseXnatExperimentdata#checkShareLabelIfChanged(String, String, String)}.
+	 *
+	 * @param subjectId The ID of the subject the share belongs to. When it is blank, the share is treated as new.
+	 * @param project   The project the share is in.
+	 * @param label     The label it is being saved with. May be null.
+	 *
+	 * @throws ClientException When the label holds a character {@link BaseXnatExperimentdata#checkShareLabel(String)}
+	 *                         refuses and the subject's stored share in the project doesn't have that label.
+	 */
+	public static void checkShareLabelIfChanged(final String subjectId, final String project, final String label) throws ClientException {
+		BaseXnatExperimentdata.checkShareLabelUnlessStored("SELECT label FROM xnat_projectparticipant WHERE subject_id = :owner AND project = :project", subjectId, project, label);
+	}
+
     public void checkUniqueLabel() throws Exception{
 		if(!StringUtils.isBlank(this.getLabel())){
-			Long count=(Long)PoolDBUtils.ReturnStatisticQuery("SELECT COUNT(*) FROM (SELECT label,id FROM xnat_subjectData WHERE label='%1$s' AND ID !='%2$s' AND project='%3$s' UNION SELECT label, subject_id as ID FROM xnat_projectParticipant WHERE label='%1$s' AND subject_id !='%2$s' AND project='%3$s')SRCH".formatted(this.getLabel(), this.getId(), this.getProject()), "count", this.getDBName(), "system");
-			if(count>0){
+			// Bound, as in the experiment's check.
+			final Long count = XDAT.getNamedParameterJdbcTemplate().queryForObject("SELECT COUNT(*) FROM (SELECT label,id FROM xnat_subjectData WHERE label = :label AND ID != :id AND project = :project UNION SELECT label, subject_id as ID FROM xnat_projectParticipant WHERE label = :label AND subject_id != :id AND project = :project)SRCH",
+					new org.springframework.jdbc.core.namedparam.MapSqlParameterSource("label", getLabel()).addValue("id", getId()).addValue("project", getProject()), Long.class);
+			if(count != null && count>0){
 				throw new ClientException(Status.CLIENT_ERROR_CONFLICT,"Conflict: Duplicate subject label",new Exception());
 			}
 		}
@@ -1464,6 +1498,10 @@ public class BaseXnatSubjectdata extends AutoXnatSubjectdata implements Archivab
 
 		if(!XftStringUtils.isValidId(getLabel())){
 			throw new IllegalArgumentException("Labels cannot use special characters.");
+		}
+
+		for (final XnatProjectparticipantI share : getSharing_share()) {
+			checkShareLabelIfChanged(getId(), share.getProject(), share.getLabel());
 		}
 
 

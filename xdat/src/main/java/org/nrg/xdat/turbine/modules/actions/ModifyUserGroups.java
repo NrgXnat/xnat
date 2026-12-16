@@ -41,6 +41,10 @@ public class ModifyUserGroups extends SecureAction {
 
     @Override
     public void doPerform(RunData data, Context context) throws Exception {
+        // Saves a user account and its groups from request parameters. It runs only from a submitted form.
+        if (refuseUnlessPost(data)) {
+            return;
+        }
         UserI newUser = Users.createUser(TurbineUtils.GetDataParameterHash(data));
         UserI oldUser = Users.getUser(newUser.getLogin());
         UserI authenticatedUser = XDAT.getUserDetails();

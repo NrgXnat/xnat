@@ -13,11 +13,14 @@ import java.util.ArrayList;
 import java.util.Map;
 
 import com.google.common.collect.Maps;
-import org.apache.commons.lang3.RegExUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.text.StringEscapeUtils;
 import org.nrg.xdat.XDAT;
+import org.nrg.xdat.exceptions.InvalidSearchException;
 import org.nrg.xdat.search.DisplayCriteria;
 import org.nrg.xdat.turbine.utils.AdminUtils;
 import org.nrg.xft.db.PoolDBUtils;
+import org.slf4j.LoggerFactory;
 
 /**
  * @author Tim
@@ -43,16 +46,29 @@ public interface SQLClause {
 
     default void hackCheck(final String value, final boolean hackCheck) throws Exception {
         if (hackCheck && PoolDBUtils.HackCheck(value)) {
+            alertSiteAdministrator(value);
+            // A refused value fails the search: code that catches other exceptions and leaves the criterion out lets
+            // this one through, so a query never runs without a condition its caller asked for.
+            throw new InvalidSearchException("Invalid search value (" + StringUtils.abbreviate(value, 40) + ")");
+        }
+    }
+
+    /**
+     * Tells the site administrator, when email is on, about a value the value check refused. The message's template is
+     * filled in literally, with the value as text, and nothing that goes wrong here keeps the value from being refused.
+     *
+     * @param value The refused value.
+     */
+    private static void alertSiteAdministrator(final String value) {
+        try {
             if (XDAT.getNotificationsPreferences().getSmtpEnabled()) {
-                final String type = "VALUE: " + value;
-                final String body = RegExUtils.replaceAll(RegExUtils.replaceAll(XDAT.getNotificationsPreferences().getEmailMessageUnauthorizedDataAttempt(),
-                                                                                "TYPE",
-                                                                                type),
-                                                          "USER_DETAILS",
-                                                          "");
+                final String body = StringUtils.replaceEach(XDAT.getNotificationsPreferences().getEmailMessageUnauthorizedDataAttempt(),
+                                                            new String[]{"TYPE", "USER_DETAILS"},
+                                                            new String[]{"VALUE: " + StringEscapeUtils.escapeHtml4(value), ""});
                 AdminUtils.sendAdminEmail("Possible SQL Injection Attempt", body);
             }
-            throw new Exception("Invalid search value (" + value + ")");
+        } catch (RuntimeException e) {
+            LoggerFactory.getLogger(SQLClause.class).warn("Couldn't tell the site administrator about a refused search value", e);
         }
     }
 

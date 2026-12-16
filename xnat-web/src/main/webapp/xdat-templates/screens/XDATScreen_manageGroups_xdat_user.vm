@@ -54,7 +54,7 @@ $page.setVlinkColor($ui.vlink)
 #end 
 	 </TABLE>
 	</TD></TR>
-				<INPUT type="hidden" name="xdat:user.login" value="$!item.getProperty("login")"/>
+				<INPUT type="hidden" name="xdat:user.login" value="#escapeCleanHTML($!item.getProperty("login"))"/>
 				#xdatEditProps($item $edit_screen)
 				<TR>
 					<TD ALIGN=left>&nbsp;<BR><input type="submit" name="eventSubmit_doPerform" value="Submit"/>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<input type="button" ONCLICK="javascript:history.go(-1)" value="Back"/>

@@ -11,6 +11,7 @@ package org.nrg.xnat.restlet.resources.search;
 
 import com.noelios.restlet.ext.servlet.ServletCall;
 import org.apache.commons.lang3.StringUtils;
+import org.nrg.xdat.exceptions.InvalidSearchException;
 import org.nrg.xdat.search.DisplaySearch;
 import org.nrg.xdat.turbine.utils.AdminUtils;
 import org.nrg.xdat.turbine.utils.TurbineUtils;
@@ -36,6 +37,13 @@ import java.util.Hashtable;
 
 public class CachedSearchResource extends SecureResource {
 	private static final Logger logger = LoggerFactory.getLogger(CachedSearchResource.class);
+
+	/**
+	 * The message for a cached search that XNAT has dropped. It drops a cached search, with its table and its record,
+	 * after an hour unused.
+	 */
+	static final String EXPIRED = "This search has expired. Run it again.";
+
 	String tableName=null;
 	
 	Integer offset=null;
@@ -85,6 +93,11 @@ public class CachedSearchResource extends SecureResource {
 				return;
 			}
 			sortOrder = StringUtils.replace(sortOrder, " ", "");
+			// The direction goes into the ORDER BY as text, so it has to be ASC or DESC.
+			if (!StringUtils.equalsAnyIgnoreCase(sortOrder, "", "ASC", "DESC")) {
+				response.setStatus(Status.CLIENT_ERROR_UNPROCESSABLE_ENTITY, "sortOrder must be ASC or DESC.");
+				return;
+			}
 		}
 
 		this.getVariants().add(new Variant(MediaType.APPLICATION_JSON));
@@ -103,6 +116,10 @@ public class CachedSearchResource extends SecureResource {
 		try {
 			final UserI user = getUser();
 			MaterializedViewI mv = MaterializedView.retrieveView(tableName, user);
+			if (mv == null) {
+				this.getResponse().setStatus(Status.CLIENT_ERROR_GONE, EXPIRED);
+				return null;
+			}
 			if(mv.getUser_name().equals(user.getLogin())){
 				MediaType mt = this.getRequestedMediaType();
 				final String sortOptions = (sortBy!=null) ? sortBy + " " + sortOrder : null;
@@ -119,14 +136,19 @@ public class CachedSearchResource extends SecureResource {
 					table = (XFTTable)presenter.formatTable(table,ds,ds.allowDiffs);
 			    }
 			}
+		} catch (InvalidSearchException e) {
+			// An error goes out with no entity, so that Restlet has Tomcat send the status with the message as its
+			// page. An empty XFTTable has no row list and can't be written out, which turned these answers into 500s.
+			this.getResponse().setStatus(Status.CLIENT_ERROR_UNPROCESSABLE_ENTITY, e.getMessage());
+			return null;
 		} catch (SQLException e) {
 			logger.error("",e);
 			this.getResponse().setStatus(Status.CLIENT_ERROR_GONE);
-			table = new XFTTable();
+			return null;
 		} catch (Exception e) {
 			logger.error("",e);
 			this.getResponse().setStatus(Status.SERVER_ERROR_INTERNAL);
-			table = new XFTTable();
+			return null;
 		}
 
 		MediaType mt = overrideVariant(variant);

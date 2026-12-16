@@ -478,11 +478,36 @@ public class BaseXnatProjectdata extends AutoXnatProjectdata implements Archivab
         }
     }
 
+    /**
+     * Tests whether a group is one of a project's own groups, which are tagged with the project's ID. Site-wide
+     * groups have no tag, and another project's groups carry that project's ID.
+     *
+     * @param group     The group to test. May be null.
+     * @param projectId The project's ID.
+     *
+     * @return <b>true</b> if the group exists and is tagged with the project's ID, <b>false</b> otherwise.
+     */
+    public static boolean isGroupOfProject(final UserGroupI group, final String projectId) {
+        return group != null && StringUtils.isNotBlank(projectId) && StringUtils.equals(group.getTag(), projectId);
+    }
+
+    /**
+     * Refuses a group that exists but is not one of this project's. The rights checked on this project cover its
+     * own groups only. A group that doesn't exist is left for the caller's next step to report.
+     */
+    private void requireGroupOfThisProject(final String groupId) throws InvalidPermissionException {
+        final UserGroupI group = Groups.getGroup(groupId);
+        if (group != null && !isGroupOfProject(group, getId())) {
+            throw new InvalidPermissionException("The group " + groupId + " is not a group of the project " + getId());
+        }
+    }
+
     @SuppressWarnings("UnusedReturnValue")
     public UserGroupI addGroupMember(String groupId, UserI newUser, UserI currentUser, EventMetaI ci) throws Exception {
         if (!Permissions.canDelete(currentUser, this) && !currentUser.getLogin().equals(newUser.getLogin())) {//equal user skips security here.
             throw new InvalidPermissionException("User cannot modify project " + getId());
         }
+        requireGroupOfThisProject(groupId);
         return Groups.addUserToGroup(groupId, newUser, currentUser, ci);
     }
 
@@ -490,6 +515,7 @@ public class BaseXnatProjectdata extends AutoXnatProjectdata implements Archivab
         if (!Permissions.canDelete(currentUser, this)) {
             throw new InvalidPermissionException("User cannot modify project " + getId());
         }
+        requireGroupOfThisProject(group_id);
 
         if (Groups.isMember(newUser, group_id)) {
             PersistentWorkflowI wrk = PersistentWorkflowUtils.buildOpenWorkflow(currentUser, Users.getUserDataType(), newUser.getID().toString(), getId(), ci);

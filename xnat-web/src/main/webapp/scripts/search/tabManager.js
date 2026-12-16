@@ -137,7 +137,7 @@ function TabManager(_id){
                 search_tabs.appendChild(this.selector);
             }
 
-            // fix for select bug in firefox (http://yuilibrary.com/projects/yui2/ticket/2528333)
+            // fix for select bug in firefox (YUI 2 ticket 2528333)
             //em.parentNode.removeAttribute('href');
 
             YAHOO.util.Event.on(this.selector, 'change', function (e) {

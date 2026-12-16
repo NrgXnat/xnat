@@ -1,5 +1,6 @@
 <%@ page session="true" contentType="text/html" pageEncoding="UTF-8" language="java" %>
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <%@ taglib prefix="pg" tagdir="/WEB-INF/tags/page" %>
 
 <%--
@@ -16,7 +17,14 @@
 <pg:wrapper>
     <pg:xnat>
 
-        <jsp:include page="${not empty param.view ? param.view : 'content'}.jsp"/>
+        <c:set var="incl" value="content.jsp"/>
+
+        <%-- The view names a page under /page/admin/. Anything that could lead out of it is ignored. --%>
+        <c:if test="${not empty param.view && !fn:contains(param.view, '..') && !fn:contains(param.view, ':') && !fn:contains(param.view, '%') && !fn:contains(param.view, '\\\\') && !fn:startsWith(param.view, '/')}">
+            <c:set var="incl" value="/page/admin/${param.view}.jsp"/>
+        </c:if>
+
+        <jsp:include page="${incl}"/>
 
     </pg:xnat>
 </pg:wrapper>

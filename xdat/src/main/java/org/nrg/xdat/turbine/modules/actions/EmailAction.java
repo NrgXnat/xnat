@@ -14,11 +14,13 @@ import org.apache.log4j.Logger;
 import org.apache.turbine.util.RunData;
 import org.apache.velocity.context.Context;
 import org.nrg.xdat.XDAT;
+import org.nrg.xdat.security.helpers.EmailRecipients;
 import org.nrg.xdat.turbine.utils.AdminUtils;
 import org.nrg.xdat.turbine.utils.TurbineUtils;
 import org.nrg.xft.XFT;
 
 import javax.mail.MessagingException;
+import java.util.Optional;
 
 /**
  * @author Tim
@@ -44,6 +46,12 @@ public class EmailAction extends SecureAction {
 
 	public void execute(RunData data, Context context) throws Exception {
 		setAddresses(data, context);
+		// The guest account sends nothing, and other users send only to the site's users; see EmailRecipients.
+		final Optional<String> refusal = EmailRecipients.refusal(TurbineUtils.getUser(data), EmailRecipients.split(toAddress, ccAddress, bccAddress));
+		if (refusal.isPresent()) {
+			data.setMessage(refusal.get());
+			return;
+		}
 		sendMessage(data, context);
 	}
 

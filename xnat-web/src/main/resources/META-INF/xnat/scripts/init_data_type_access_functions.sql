@@ -684,7 +684,9 @@ $_$
 DECLARE
     exists_in_table BOOLEAN;
 BEGIN
-    EXECUTE format('SELECT EXISTS(SELECT TRUE FROM %s WHERE id = ''%s'')', regexp_replace(data_type, '[^A-z0-9]', '_', 'g'), id) INTO exists_in_table;
+    -- The id is written with %L, which quotes it as a literal. The table name is the data type with anything other
+    -- than a letter, a digit or an underscore turned into an underscore.
+    EXECUTE format('SELECT EXISTS(SELECT TRUE FROM %s WHERE id = %L)', regexp_replace(data_type, '[^A-Za-z0-9_]', '_', 'g'), id) INTO exists_in_table;
     RETURN exists_in_table;
 END
 $_$
@@ -744,7 +746,7 @@ $_$
 DECLARE
     exists_in_table BOOLEAN;
 BEGIN
-    EXECUTE format('SELECT EXISTS(SELECT TRUE FROM %s WHERE xnat_imagescandata_id = %s)', regexp_replace(data_type, '[^A-z0-9]', '_', 'g'), xnat_imagescandata_id) INTO exists_in_table;
+    EXECUTE format('SELECT EXISTS(SELECT TRUE FROM %s WHERE xnat_imagescandata_id = %s)', regexp_replace(data_type, '[^A-Za-z0-9_]', '_', 'g'), xnat_imagescandata_id) INTO exists_in_table;
     RETURN exists_in_table;
 END
 $_$
@@ -1036,7 +1038,14 @@ $_$
 DECLARE
     found_can BOOLEAN;
 BEGIN
-    EXECUTE format('SELECT coalesce(bool_or(can_%1$s), FALSE) AS can_%1$s FROM data_type_fns_get_entity_permissions(''%2$s'', ''%3$s'')', action, username, entityId)
+    -- The action becomes part of a column name below, so it has to be a plain word.
+    IF action !~ '^[A-Za-z_]+$'
+    THEN
+        RAISE EXCEPTION 'Unknown action';
+    END IF;
+    -- The username and the entity ID are written with %L, which quotes them as literals. A null is still passed as
+    -- the empty string.
+    EXECUTE format('SELECT coalesce(bool_or(can_%1$s), FALSE) AS can_%1$s FROM data_type_fns_get_entity_permissions(%2$L, %3$L)', action, coalesce(username, ''), coalesce(entityId, ''))
         INTO found_can;
     RETURN found_can;
 END
@@ -1085,10 +1094,16 @@ DECLARE
     fields       TEXT;
     field_values TEXT;
 BEGIN
+    -- The action becomes part of a column name below, so it has to be a plain word.
+    IF action !~ '^[A-Za-z_]+$'
+    THEN
+        RAISE EXCEPTION 'Unknown action';
+    END IF;
     IF projectId IS NULL
     THEN
         SELECT * FROM data_type_fns_can_action_entity(username, action, entityId) INTO found_can;
     ELSE
+        -- %L for every value, as in data_type_fns_can_action_entity.
         EXECUTE format('WITH ' ||
                        '    permissions AS ' ||
                        '        (SELECT ' ||
@@ -1098,14 +1113,14 @@ BEGIN
                        '             coalesce(bool_or(can_%1$s), FALSE) AS can_%1$s, ' ||
                        '             array_agg(field_value) AS projects ' ||
                        '         FROM ' ||
-                       '             data_type_fns_get_entity_permissions(''%2$s'', ''%3$s'', ''%4$s'')) ' ||
+                       '             data_type_fns_get_entity_permissions(%2$L, %3$L, %4$L)) ' ||
                        'SELECT ' ||
                        '    p.field_count, ' ||
                        '    p.fields, ' ||
                        '    p.field_values, ' ||
-                       '    CASE WHEN ARRAY [''%4$s''::VARCHAR(255), ''*''::VARCHAR(255)] && projects THEN p.can_%1$s ELSE FALSE END AS can_%1$s ' ||
+                       '    CASE WHEN ARRAY [%4$L::VARCHAR(255), ''*''::VARCHAR(255)] && projects THEN p.can_%1$s ELSE FALSE END AS can_%1$s ' ||
                        'FROM ' ||
-                       '    permissions p', action, username, entityId, projectId)
+                       '    permissions p', action, coalesce(username, ''), coalesce(entityId, ''), projectId)
             INTO field_count, fields, field_values, found_can;
 
         -- Delete with sharing is a special case: if the user can't delete the entity, but
@@ -1113,7 +1128,7 @@ BEGIN
         -- entities of the same data type in the project.
         IF action = 'delete' AND found_can = FALSE AND field_count = 1 AND fields LIKE '%/sharing/share/project'
         THEN
-            EXECUTE format('SELECT can_%1$s FROM data_type_fns_get_secured_property_permissions(''%2$s'', ''%3$s'', ''%4$s'')', action, username, projectId, split_part(fields, '/', 1) || '/project')
+            EXECUTE format('SELECT can_%1$s FROM data_type_fns_get_secured_property_permissions(%2$L, %3$L, %4$L)', action, coalesce(username, ''), projectId, split_part(fields, '/', 1) || '/project')
                 INTO found_can;
         END IF;
     END IF;

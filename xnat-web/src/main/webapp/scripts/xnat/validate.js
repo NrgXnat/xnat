@@ -9,7 +9,7 @@
 
 /*!
  * Form and value validation functions for XNAT
- * Some code adapted from http://rickharrison.github.com/validate.js
+ * Some code adapted from https://rickharrison.github.io/validate.js
  */
 
 var XNAT = getObject(XNAT);

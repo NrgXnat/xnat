@@ -20,8 +20,50 @@ public class CustomVariableMigrationHelper {
         this.template = template;
     }
 
+    /**
+     * Reads a field-definition ID from a request as a number.
+     *
+     * @param value The value from the request.
+     *
+     * @return The number, or -1, which no row has, if the value is not a whole number.
+     */
+    public static int numericIdOf(final String value) {
+        try {
+            return value == null ? -1 : Integer.parseInt(value.trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /**
+     * Runs a query that takes no values.
+     *
+     * <p>This is what {@link #doQuery(String, Object...)} does when it is given no arguments. It is a method of its
+     * own so that code compiled against an earlier release keeps running: a call site compiled against a
+     * one-argument signature does not find the varargs method by itself.</p>
+     *
+     * <p>A value that comes from a request belongs in an argument, not in the query text.</p>
+     *
+     * @param queryStr The query.
+     *
+     * @return The rows the query returns.
+     */
     public List<LegacyCustomVariable> doQuery(final String queryStr) {
-        List<LegacyCustomVariable> legacyCustomVariables =  template.query(queryStr,
+        return doQuery(queryStr, new Object[0]);
+    }
+
+    /**
+     * Runs a query, binding each argument to a placeholder in it.
+     *
+     * <p>A value that comes from a request belongs in an argument, not in the query text.</p>
+     *
+     * @param queryStr  The query, with a placeholder for each value it takes.
+     * @param arguments The values to bind.
+     *
+     * @return The rows the query returns.
+     */
+    public List<LegacyCustomVariable> doQuery(final String queryStr, final Object... arguments) {
+        List<LegacyCustomVariable> legacyCustomVariables =  template.query(queryStr, arguments,
                 (rs, rowNum) ->
                         new LegacyCustomVariable(
                                 rs.getInt("xnat_fielddefinitiongroup_id"),

@@ -107,13 +107,13 @@ ls -lh xnat-web/build/libs/xnat-web-*.war
 
 | Branch | Purpose | Version |
 |--------|---------|---------|
-| `main` | Latest release (each release candidate is merged in and tagged) | 1.10.2.1 |
+| `main` | Latest release (each release candidate is merged in and tagged) | 1.10.3 |
 | `releases/<version>-rc` | Release candidate, cut from `develop` (or from a release tag for a patch release) and promoted to `main` | `<version>-RC-SNAPSHOT` |
-| `releases/1.9.3.4` | 1.9.3.4 release reference | 1.9.3.4 |
-| `releases/1.9.3.5` | 1.9.3.5 release reference | 1.9.3.5 |
 | `develop` | Active development | 1.11.0-SNAPSHOT |
 
-Release tags `1.9.3.4`, `1.10.0`, `1.10.1`, `1.10.2` and `1.10.2.1` are reachable from `main`; tag `1.9.3.5` is reachable from `releases/1.9.3.5`.
+Release tags `1.10.0`, `1.10.1`, `1.10.2`, `1.10.2.1` and `1.10.3` are reachable from `main`.
+
+The XNAT 1.9 line is built from [NrgXnat/xnat-web](https://github.com/NrgXnat/xnat-web). Its latest release is [1.9.3.10](https://github.com/NrgXnat/xnat-web/releases/tag/1.9.3.10), and no further 1.9 releases are planned.
 
 ## Documentation
 

@@ -111,15 +111,20 @@ public class XnatSecureGuard extends Filter {
     private UserI authenticateBasic(final ChallengeResponse challengeResponse) {
         final String username = challengeResponse.getIdentifier();
         final String password = new String(challengeResponse.getSecret());
-        return getUser(username, password).orElseGet(() -> getUserFromToken(username));
+        return getUser(username, password).orElseGet(() -> getUserFromToken(username, password));
     }
 
-    private UserI getUserFromToken(final String username) {
-        if (AliasToken.isAliasFormat(username)) {
+    /**
+     * Finds the owner of an alias token presented as basic credentials. The alias only names the token, so the secret
+     * is checked too.
+     */
+    private UserI getUserFromToken(final String username, final String password) {
+        if (username != null && AliasToken.isAliasFormat(username)) {
             try {
-                final AliasToken token = getAliasTokenService().locateToken(username);
-                if (token != null) {
-                    return Users.getUser(token.getXdatUserId());
+                final String owner = getAliasTokenService().validateToken(username, password);
+                if (owner != null) {
+                    final UserI user = Users.getUser(owner);
+                    return user != null && user.isEnabled() ? user : null;
                 }
             } catch (Exception e) {
                 log.info("An error occurred trying to perform basic authentication for user {}", username, e);
@@ -139,7 +144,6 @@ public class XnatSecureGuard extends Filter {
         // Browser access should always get the Login.vm page, while scripts
         // should use the standard challenge request/response mechanism. Will
         // break if script spoofs user-agent as major browser.
-        // http://nrg.wustl.edu/fogbugz/default.php?424
         if (getBrowserDetector().isInteractiveAgent(httpRequest)) {
             response.setEntity(loginRepresentation(request));
         } else {

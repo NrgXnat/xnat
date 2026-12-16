@@ -13,6 +13,7 @@ import com.google.common.collect.Lists;
 import java.util.Collections;
 import javax.annotation.Nullable;
 import lombok.extern.slf4j.Slf4j;
+import org.nrg.xdat.exceptions.InvalidSearchException;
 import org.nrg.xdat.search.DisplayCriteria;
 
 import java.util.ArrayList;
@@ -37,7 +38,9 @@ public class CriteriaCollection implements SQLClause {
     }
 
     public CriteriaCollection(String join) {
-        joinType = join;
+        // The join goes into the SQL between the clauses, so it is read as SQL. A criteria set from a posted or a
+        // stored search carries its own, so it is checked here, where every path that builds a collection passes.
+        joinType = SearchSqlValidator.requireJoinType(join);
     }
 
     public String getSQLClause(QueryOrganizerI qo) throws Exception {
@@ -104,6 +107,10 @@ public class CriteriaCollection implements SQLClause {
             c.setFieldWXMLPath(xmlPath);
             c.setValue(value);
             this.add(c);
+        } catch (InvalidSearchException e) {
+            // A criterion the search rules refuse is not a clause that can be left out: dropping it would
+            // widen the query and return rows the caller meant to exclude. Let it reach the caller.
+            throw e;
         } catch (Exception e) {
             log.error("", e);
         }
@@ -135,6 +142,10 @@ public class CriteriaCollection implements SQLClause {
             c.setValue(value);
             c.setComparison_type(comparison);
             this.add(c);
+        } catch (InvalidSearchException e) {
+            // A criterion the search rules refuse is not a clause that can be left out: dropping it would
+            // widen the query and return rows the caller meant to exclude. Let it reach the caller.
+            throw e;
         } catch (Exception e) {
             log.error("", e);
         }
@@ -153,6 +164,9 @@ public class CriteriaCollection implements SQLClause {
                 c.setValue(value);
                 c.setComparison_type(comparison);
                 this.add(c);
+            } catch (InvalidSearchException e) {
+                // See addClause(String, String, Object): a refused criterion must not be dropped silently.
+                throw e;
             } catch (Exception e) {
                 log.error("", e);
             }
@@ -230,7 +244,7 @@ public class CriteriaCollection implements SQLClause {
      */
     @SuppressWarnings("unused")
     public void setJoinType(String joinType) {
-        this.joinType = joinType;
+        this.joinType = SearchSqlValidator.requireJoinType(joinType);
     }
 
     public String toString() {

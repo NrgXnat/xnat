@@ -336,9 +336,12 @@ public class AdminUtils {
 		}
 		String primaryAdminEmail = null;
 		try {
-			final UserI adminUser = Users.getAdminUser();
-			if (adminUser != null) {
-				primaryAdminEmail = adminUser.getEmail();
+			// Users.getAdminUser() returns the account XnatUserProvider loaded first, which keeps the primary admin's
+			// old email after they change it, so load the account each time. Users.getUser returns the guest account
+			// for a blank name, so a blank name falls back to the site admin email.
+			final String username = XDAT.getSiteConfigPreferences().getPrimaryAdminUsername();
+			if (StringUtils.isNotBlank(username)) {
+				primaryAdminEmail = Users.getUser(username).getEmail();
 			}
 		} catch (Exception e) {
 			log.warn("Couldn't resolve the primary admin user to copy on a notification, falling back to the site admin email", e);

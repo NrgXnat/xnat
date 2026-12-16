@@ -52,9 +52,8 @@ public class TagPrivate extends Tag {
         this.element = s.substring(4,8);
         this.singular = true;
         this.pvtCreatorID = (pvtCreatorID != null)? pvtCreatorID: UNKNOWN_PVT_CREATOR_ID_LABEL;
-        if( pvtCreatorID == null) {
-            String msg = String.format("Private tag with null creator ID. tag = '%08X'.", tag);
-            logger.warn( msg);
+        if( pvtCreatorID == null && logger.isDebugEnabled()) {
+            logger.debug( String.format("Private tag with null creator ID. tag = '%08X'.", tag));
         }
     }
 

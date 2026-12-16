@@ -14,12 +14,11 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Delete tags matching tagPathsToDelete, with the same result as deleting with each tagPath in turn.
+ * Delete tags matching tagPathsToDelete in one walk. For the same result as deleting with each tagPath in turn, use
+ * {@link DicomObjectI#delete(List)}.
  *
  * This will remove an entire sequence tag.
  * If a deletion happens to remove the last tag within a sequence item, the empty item will not be removed.
- *
- * Each tagPath must be a distinct object.
  */
 public class DeleteDicomObjectVisitor extends DicomObjectVisitor {
     private List<TagPath> tagPathsToDelete = Collections.emptyList();

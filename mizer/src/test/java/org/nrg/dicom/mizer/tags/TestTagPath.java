@@ -301,4 +301,16 @@ public class TestTagPath {
 
     }
 
+    @Test
+    public void testMatchAgreesWithRegexAfterTagsAddedThroughGetTags() {
+        // getTags() returns the live list, so a tag added through it doesn't reset the cached regex.
+        final TagPath tagPath = new TagPath().addTag(new TagPublic(0x0008002A));
+        final String regex = tagPath.getRegex();
+        tagPath.getTags().add(new TagPublic(0x00100010));
+
+        final TagPath element = new TagPath().addTag(new TagPublic(0x0008002A));
+        assertTrue(element.getPath().matches(regex));
+        assertTrue(tagPath.isMatch(element));
+        assertTrue(tagPath.isExtendedMatch(element));
+    }
 }

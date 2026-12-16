@@ -30,8 +30,8 @@ public class TagPath  implements Comparable<TagPath> {
     private final List<Tag> tags;
     private String path;
     private String regex;
+    // Computed with regex, from the same tags.
     private String requiredText;
-    private boolean requiredTextKnown;
     private static final Logger logger = LoggerFactory.getLogger(TagPath.class);
     // Shared by all TagPaths, since a script builds its tag paths again for each object it is applied to.
     private static final Map<String, Pattern> PATTERNS = new ConcurrentHashMap<>();
@@ -60,7 +60,6 @@ public class TagPath  implements Comparable<TagPath> {
     public TagPath addTag(Tag tag) {
         path = null;
         regex = null;
-        requiredTextKnown = false;
         tags.add( tag);
         return this;
     }
@@ -68,7 +67,6 @@ public class TagPath  implements Comparable<TagPath> {
     public void addTags( List<Tag> tags) {
         path = null;
         regex = null;
-        requiredTextKnown = false;
         this.tags.addAll( tags);
     }
 
@@ -160,7 +158,10 @@ public class TagPath  implements Comparable<TagPath> {
      * @return
      */
     public String getRegex() {
-        if (regex == null) regex = computeRegex();
+        if (regex == null) {
+            regex = computeRegex();
+            requiredText = computeRequiredText();
+        }
         return regex;
     }
 
@@ -223,10 +224,6 @@ public class TagPath  implements Comparable<TagPath> {
     }
 
     private boolean containsRequiredText(String tagpath) {
-        if (!requiredTextKnown) {
-            requiredText = computeRequiredText();
-            requiredTextKnown = true;
-        }
         return requiredText == null || StringUtils.containsIgnoreCase(tagpath, requiredText);
     }
 

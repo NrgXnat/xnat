@@ -16,6 +16,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -28,7 +30,12 @@ public class TagPath  implements Comparable<TagPath> {
     private final List<Tag> tags;
     private String path;
     private String regex;
+    // Computed with regex, from the same tags.
+    private String requiredText;
     private static final Logger logger = LoggerFactory.getLogger(TagPath.class);
+    // Shared by all TagPaths, since a script builds its tag paths again for each object it is applied to.
+    private static final Map<String, Pattern> PATTERNS = new ConcurrentHashMap<>();
+    private static final int MAX_PATTERNS = 10_000;
 
     public TagPath( TagPath path) {
         this( path.getTags());
@@ -151,7 +158,10 @@ public class TagPath  implements Comparable<TagPath> {
      * @return
      */
     public String getRegex() {
-        if (regex == null) regex = computeRegex();
+        if (regex == null) {
+            regex = computeRegex();
+            requiredText = computeRequiredText();
+        }
         return regex;
     }
 
@@ -174,16 +184,14 @@ public class TagPath  implements Comparable<TagPath> {
         // sometimes the regex has a special char in it that makes it more then 8 chars
         // But it often needs to do actual regex
         // FYI, switching to equals or contains when possible changed a 26 second upload to 18 seconds.
-        if (regex == null) {
-            regex = computeRegex();
-        }
-        boolean endsWithStar = regex.endsWith(".*");
+        String currentRegex = getRegex();
+        boolean endsWithStar = currentRegex.endsWith(".*");
         int tagLength = tagpath.length();
-        int regexLength = regex.length();
+        int regexLength = currentRegex.length();
 
-        String localRegex = regex;
+        String localRegex = currentRegex;
         if(regexLength == 10 && endsWithStar) {
-            localRegex = regex.substring(0,8);
+            localRegex = currentRegex.substring(0,8);
         }
 
         if(isNumeric(localRegex)){
@@ -194,10 +202,47 @@ public class TagPath  implements Comparable<TagPath> {
             }
         }
 
-        if(addStar){
-            regex = endsWithStar ? regex: regex + ".*";
+        if(addStar && !endsWithStar){
+            currentRegex = currentRegex + ".*";
+            regex = currentRegex;
         }
-        return tagpath.matches(regex);
+        if (!containsRequiredText(tagpath)) {
+            return false;
+        }
+        return compile(currentRegex).matcher(tagpath).matches();
+    }
+
+    private static Pattern compile(String regex) {
+        final Pattern pattern = PATTERNS.get(regex);
+        if (pattern != null) {
+            return pattern;
+        }
+        if (PATTERNS.size() >= MAX_PATTERNS) {
+            PATTERNS.clear();
+        }
+        return PATTERNS.computeIfAbsent(regex, Pattern::compile);
+    }
+
+    private boolean containsRequiredText(String tagpath) {
+        return requiredText == null || StringUtils.containsIgnoreCase(tagpath, requiredText);
+    }
+
+    /**
+     * Text that every path this one matches contains, ignoring case: the literal part of the last tag without
+     * wildcards. Null if every tag has wildcards.
+     */
+    private String computeRequiredText() {
+        for (int i = tags.size() - 1; i >= 0; i--) {
+            final Tag tag = tags.get(i) instanceof TagSequence ? ((TagSequence) tags.get(i)).getTag() : tags.get(i);
+            if (tag.getClass() == TagPublic.class && tag.isSingular()) {
+                return tag.asString();
+            }
+            if (tag.getClass() == TagPrivate.class && tag.isSingular()) {
+                final TagPrivate privateTag = (TagPrivate) tag;
+                return privateTag.getGroup() + "\"" + privateTag.getPvtCreatorID() + "\"";
+            }
+        }
+        return null;
     }
 
     private boolean isNumeric(String tagpath) {

@@ -38,7 +38,9 @@ import java.nio.file.Files;
 import java.time.Period;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -683,6 +685,48 @@ public class DicomObjectFactory {
         public void delete(final TagPath tagPathToDelete) {
             deleteVisitor.setTagPathToDelete(tagPathToDelete);
             deleteVisitor.visit(this);
+        }
+
+        /**
+         * {@inheritDoc}
+         */
+        @Override
+        public void delete(final List<TagPath> tagPathsToDelete) {
+            // The visitor needs distinct objects, so a tagPath listed again starts another visit. A tagPath that can
+            // delete a Specific Character Set gets a visit of its own: in a shared visit, the tagPaths before it would
+            // test private elements after (0008,0005) is gone, and their creators can read differently without it.
+            final Set<TagPath> visit = Collections.newSetFromMap(new IdentityHashMap<>());
+            int start = 0;
+            for (int i = 0; i < tagPathsToDelete.size(); i++) {
+                final TagPath tagPath = tagPathsToDelete.get(i);
+                if (canDeleteSpecificCharacterSet(tagPath)) {
+                    deleteInOneVisit(tagPathsToDelete.subList(start, i));
+                    delete(tagPath);
+                    visit.clear();
+                    start = i + 1;
+                } else if (!visit.add(tagPath)) {
+                    deleteInOneVisit(tagPathsToDelete.subList(start, i));
+                    visit.clear();
+                    visit.add(tagPath);
+                    start = i;
+                }
+            }
+            deleteInOneVisit(tagPathsToDelete.subList(start, tagPathsToDelete.size()));
+        }
+
+        private static final TagPublic SPECIFIC_CHARACTER_SET = new TagPublic(0x00080005);
+
+        // A path ending in a sequence item deletes everything in the item.
+        private static boolean canDeleteSpecificCharacterSet(final TagPath tagPath) {
+            final Tag last = tagPath.getLastTag();
+            return last instanceof TagSequence || last != null && last.isMatch(SPECIFIC_CHARACTER_SET);
+        }
+
+        private void deleteInOneVisit(final List<TagPath> tagPaths) {
+            if (!tagPaths.isEmpty()) {
+                deleteVisitor.setTagPathsToDelete(tagPaths);
+                deleteVisitor.visit(this);
+            }
         }
 
         /**

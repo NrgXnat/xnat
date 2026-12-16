@@ -23,6 +23,7 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.time.Period;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -224,6 +225,15 @@ public interface DicomObjectI {
      * @param tagPath {@link TagPath}
      */
     void delete(TagPath tagPath);
+
+    /**
+     * Delete all tags matching any of the tagPaths, with the same result as deleting each in turn.
+     *
+     * @param tagPaths {@link TagPath}s to delete
+     */
+    default void delete(List<TagPath> tagPaths) {
+        tagPaths.forEach(this::delete);
+    }
 
     /**
      * Delete the specific tag.

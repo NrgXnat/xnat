@@ -50,7 +50,6 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Stream;
 
 import static org.nrg.xdat.security.helpers.AccessLevel.Admin;
 import static org.nrg.xnat.web.http.AbstractZipStreamingResponseBody.MEDIA_TYPE;
@@ -64,8 +63,6 @@ import static org.springframework.web.bind.annotation.RequestMethod.*;
 @RequestMapping(value = "/logs")
 @Slf4j
 public class LoggingApi extends AbstractXapiRestController {
-    private static final Set<String> VALID_LEVELS = Stream.of("ALL", "DEBUG", "ERROR", "FATAL", "INFO", "OFF", "TRACE", "WARN").collect(java.util.stream.Collectors.toSet());
-
     @Autowired
     public LoggingApi(final UserManagementServiceI userManagementService, final RoleHolder roleHolder, final LoggingService logging) {
         super(userManagementService, roleHolder);
@@ -166,11 +163,7 @@ public class LoggingApi extends AbstractXapiRestController {
                    @ApiResponse(code = 500, message = "An unexpected error occurred.")})
     @XapiRequestMapping(value = "loggers/{logger}/{level}", produces = APPLICATION_JSON_VALUE, method = PUT, restrictTo = Admin)
     public String setLoggerLevel(final @PathVariable String logger, final @PathVariable String level) throws NotFoundException, DataFormatException {
-        final String capsLevel = StringUtils.upperCase(level);
-        if (!VALID_LEVELS.contains(capsLevel)) {
-            throw new DataFormatException("Invalid logging level: " + level + ". Valid levels are: " + String.join(", ", VALID_LEVELS));
-        }
-        return _logging.setLoggerLevel(logger, Level.valueOf(capsLevel)).toString();
+        return _logging.setLoggerLevel(logger, level).toString();
     }
 
     @ApiOperation(value = "Gets a list of the loggers defined in the primary logging configuration file in XNAT itself, along with the location of the logger's output file.",

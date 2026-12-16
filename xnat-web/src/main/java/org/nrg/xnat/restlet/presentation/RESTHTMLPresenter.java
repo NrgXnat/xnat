@@ -108,19 +108,15 @@ public class RESTHTMLPresenter extends PresentationA {
 			StringBuffer diffLink = new StringBuffer();
 
 
-			String id=null;
 			if(dfr.getValue()!=null && !dfr.getValue().equals("")){
 				if(dfr.getValue().equals("{XDAT_USER_ID}")){
 					dfr.setValue(user.getID());
 				}
 			}
-			if (dfr.getElementName().equalsIgnoreCase(search.getRootElement().getFullXMLName()))
-			{
-				id = dfr.getRowID().toLowerCase();
-			}else{
-				id = dfr.getElementSQLName().toLowerCase() + "_" + dfr.getRowID().toLowerCase();
-			}
-			
+			// Name the header cell with the key SearchResource gives the column, which is the result column's alias,
+			// so the search table's column menu can find a column whose row ID is too long for PostgreSQL.
+			final String id = DisplayFieldAliasCache.getAlias(dfr, search.getRootElement().getFullXMLName());
+
 			
 			String tHclass="x_rs_th";
 			if(this.sortBy!=null && this.sortBy.equals(id)){

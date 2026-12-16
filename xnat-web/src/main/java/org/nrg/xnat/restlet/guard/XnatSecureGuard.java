@@ -144,7 +144,6 @@ public class XnatSecureGuard extends Filter {
         // Browser access should always get the Login.vm page, while scripts
         // should use the standard challenge request/response mechanism. Will
         // break if script spoofs user-agent as major browser.
-        // http://nrg.wustl.edu/fogbugz/default.php?424
         if (getBrowserDetector().isInteractiveAgent(httpRequest)) {
             response.setEntity(loginRepresentation(request));
         } else {

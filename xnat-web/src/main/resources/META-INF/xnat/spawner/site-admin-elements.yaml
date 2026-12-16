@@ -210,7 +210,7 @@ generalSecuritySettings:
                 <p>If you're using another service for SSL termination, including a front-end proxy such as Apache HTTPD
                 or nginx, or a load balancer such as AWS elastic load balancing, you should leave the security channel
                 set to "any".</p>
-                <p>For more information, see <a target="_blank" href="https://wiki.xnat.org/documentation/xnat-administration/xnat-security-settings-in-the-admin-ui">our documentation page</a>.</p>
+                <p>For more information, see <a target="_blank" href="https://www.xnat.org/docs/admin/security-settings">our documentation page</a>.</p>
             contents:
                 securityChannelMenu:
                     kind: select.menu
@@ -283,7 +283,7 @@ generalSecuritySettings:
                                 <p class="description">
                                 List all allowed resource file extensions, separated by commas (ex: "png, jpg, gif").
                                 You can use a single <code>*</code> item to allow all file extensions. Supported mime types are listed in the article listed above:
-                                <a href="https://wiki.xnat.org/documentation/xnat-administration/how-to-restrict-rendering-of-xnat-resources" target="_new">How To Restrict Rendering of XNAT Resources</a>.
+                                <a href="https://www.xnat.org/docs/admin/restrict-rendering" target="_new">How To Restrict Rendering of XNAT Resources</a>.
                                 </p>
 
                 securitySettingsScript:
@@ -925,7 +925,7 @@ notificationEmails:
                 style:
                     marginBottom: 24px
                 html: >
-                    Each of these system notifications are sent to users based on various actions. Each notification email has a set of usable shortcodes, such as "USER_USERNAME". For help with system notifications, see <a href="https://wiki.xnat.org/documentation/xnat-administration/notifications-and-alerts-in-xnat">Notifications and Alerts in XNAT.</a>
+                    Each of these system notifications are sent to users based on various actions. Each notification email has a set of usable shortcodes, such as "USER_USERNAME". For help with system notifications, see <a href="https://www.xnat.org/docs/admin/notifications">Notifications and Alerts in XNAT.</a>
         notificationEmailSelector:
             kind: panel.select.single
             name: notificationEmailSelector
@@ -1369,7 +1369,7 @@ themeManagement:
                 style:
                     marginBottom: 24px
                 html: >
-                    For help with themes, see <a href="https://wiki.xnat.org/documentation/xnat-administration/working-with-ui-themes">Working with UI Themes in XNAT</a>
+                    For help with themes, see <a href="https://www.xnat.org/docs/admin/themes">Working with UI Themes in XNAT</a>
         themeStyle:
             tag: style
             # "|" preserves line breaks...
@@ -1417,7 +1417,7 @@ adminControls:
             description: >
                 When Site-wide Feature Management is enabled, a new menu item will appear in the Administer menu in the top navigation.
                 This page will allow site admins to set default appearance of defined features in the UI.
-                <a href="https://wiki.xnat.org/documentation/xnat-administration/enabling-features-at-the-site-wide-level" target="_blank">See documentation</a>
+                <a href="https://www.xnat.org/docs/admin/features" target="_blank">See documentation</a>
 
 displayedUserIdentifier:
     kind: panel.form
@@ -1725,7 +1725,7 @@ anonymization:
             label: "Edit Anonymization Script"
             code: text
             description: >
-                This is the site-wide anonymization script applied to all incoming and archiving DICOM resources. This script can also be supplemented by anonymization operations specified at the project level. The script must conform to <a href="https://wiki.xnat.org/display/XTOOLS/DicomEdit" target="_blank">DicomEdit</a> format.<br><br>Note that if the site-wide anonymization is enabled, even with an empty script, it will add a deidentification method status entry to DICOM headers. To allow DICOM files to be imported without any changes, disable site-wide anonymization.
+                This is the site-wide anonymization script applied to all incoming and archiving DICOM resources. This script can also be supplemented by anonymization operations specified at the project level. The script must conform to <a href="https://www.xnat.org/docs/tools/dicomedit" target="_blank">DicomEdit</a> format.<br><br>Note that if the site-wide anonymization is enabled, even with an empty script, it will add a deidentification method status entry to DICOM headers. To allow DICOM files to be imported without any changes, disable site-wide anonymization.
 
 rerunProjectAnon:
     kind: panel.form
@@ -1798,9 +1798,9 @@ projectRouting:
                 html:
                     Each of the Custom DICOM Routing panels allow you to set a custom routing scheme for determining Project,
                     Subject, or Session Label from the DICOM fields in incoming data as it is being handled by the session importer.
-                    See <a target="_blank" href="https://wiki.xnat.org/documentation/xnat-administration/xnat-custom-dicom-routing-rules-in-the-admin-ui">
+                    See <a target="_blank" href="https://www.xnat.org/docs/admin/dicom-routing">
                     Custom DICOM Routing Documentation</a> for guidance formatting these fields.
-                    Note that each of these settings will take precedence over the <a target="_blank" href="https://wiki.xnat.org/documentation/how-to-use-xnat/image-session-upload-methods-in-xnat/how-xnat-scans-dicom-to-map-to-project-subject-session">
+                    Note that each of these settings will take precedence over the <a target="_blank" href="https://www.xnat.org/docs/upload/dicom-mapping">
                     default XNAT routing rules</a>.
         enableSitewideProjectRouting:
             kind: panel.input.switchbox
@@ -1818,7 +1818,7 @@ projectRouting:
             id: sitewideProjectRouting
             code: text
             description: >
-                Reference: <a href="https://wiki.xnat.org/documentation/xnat-administration/xnat-custom-dicom-routing-rules-in-the-admin-ui" target="_blank">Custom DICOM Routing Formatting Guide</a>.
+                Reference: <a href="https://www.xnat.org/docs/admin/dicom-routing" target="_blank">Custom DICOM Routing Formatting Guide</a>.
 
 
 subjectRouting:
@@ -1845,7 +1845,7 @@ subjectRouting:
             id: sitewideSubjectRouting
             code: text
             description: >
-                Reference: <a href="https://wiki.xnat.org/documentation/xnat-administration/xnat-custom-dicom-routing-rules-in-the-admin-ui" target="_blank">Custom DICOM Routing Formatting Guide</a>.
+                Reference: <a href="https://www.xnat.org/docs/admin/dicom-routing" target="_blank">Custom DICOM Routing Formatting Guide</a>.
 
 sessionRouting:
     kind: panel.form
@@ -1871,7 +1871,7 @@ sessionRouting:
             id: sitewideSessionRouting
             code: text
             description: >
-                Reference: <a href="https://wiki.xnat.org/documentation/xnat-administration/xnat-custom-dicom-routing-rules-in-the-admin-ui" target="_blank">Custom DICOM Routing Formatting Guide</a>.
+                Reference: <a href="https://www.xnat.org/docs/admin/dicom-routing" target="_blank">Custom DICOM Routing Formatting Guide</a>.
 
 ## DICOM NAMING
 dicomNaming:
@@ -2058,7 +2058,7 @@ dicomScpEditor:
             label: Project Routing Expression
             description: >
                 Routing expression to extract Project label.
-                Reference: <a href="https://wiki.xnat.org/documentation/xnat-administration/xnat-custom-dicom-routing-rules-in-the-admin-ui" target="_blank">Custom DICOM Routing Formatting Guide</a>.
+                Reference: <a href="https://www.xnat.org/docs/admin/dicom-routing" target="_blank">Custom DICOM Routing Formatting Guide</a>.
         subjectRoutingExpression:
             kind: panel.textarea
             class: ignore
@@ -2066,7 +2066,7 @@ dicomScpEditor:
             label: Subject Routing Expression
             description: >
                 Routing expression to extract Subject label.
-                Reference: <a href="https://wiki.xnat.org/documentation/xnat-administration/xnat-custom-dicom-routing-rules-in-the-admin-ui" target="_blank">Custom DICOM Routing Formatting Guide</a>.
+                Reference: <a href="https://www.xnat.org/docs/admin/dicom-routing" target="_blank">Custom DICOM Routing Formatting Guide</a>.
         sessionRoutingExpression:
             kind: panel.textarea
             class: ignore
@@ -2074,7 +2074,7 @@ dicomScpEditor:
             label: Session Routing Expression
             description: >
                 Routing expression to extract Session label.
-                Reference: <a href="https://wiki.xnat.org/documentation/xnat-administration/xnat-custom-dicom-routing-rules-in-the-admin-ui" target="_blank">Custom DICOM Routing Formatting Guide</a>.
+                Reference: <a href="https://www.xnat.org/docs/admin/dicom-routing" target="_blank">Custom DICOM Routing Formatting Guide</a>.
 
 dicomScpReceiversGlobal:
     kind: panel.form
@@ -2208,7 +2208,7 @@ triagePath:
     kind: panel.element
     label: Resource Quarantine Path
     info: >
-        <p>The Resource Quarantine, or Triage, can be enabled for custom resource uploads. See <a target="_blank" href="https://wiki.xnat.org/documentation/how-to-use-xnat/managing-resource-files-in-xnat/using-the-resource-file-quarantine">Resource Quarantine Documentation</a></p>
+        <p>The Resource Quarantine, or Triage, can be enabled for custom resource uploads. See <a target="_blank" href="https://www.xnat.org/docs/admin/resource-quarantine">Resource Quarantine Documentation</a></p>
     contents:
         triagePathInput:
             kind: input.text

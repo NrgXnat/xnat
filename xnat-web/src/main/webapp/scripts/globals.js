@@ -892,7 +892,6 @@ function hasNumber( arr, numeric ){
 
 // returns number as a string with leading zeros (or other character)
 // thanks to - http://stackoverflow.com/a/10073788
-// revised here - http://jsfiddle.net/rj0rf5hg/2/
 // padNumber( 5 )           //=> '05'
 // padNumber( 55, 4 )       //=> '0055'
 // padNumber( 555, 6, 'X' ) //=> 'XXX555'

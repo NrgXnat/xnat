@@ -6,7 +6,7 @@ package org.nrg.xdat.search;
  * If we have an alias that is over 63 characters long, we use a shorter alias in its place: df_alias_ followed by a
  * hash of the name in lower case.
  * <p>
- * See: https://issues.xnat.org/browse/XNAT-6374
+ * See: XNAT-6374 (in the retired XNAT Jira).
  * The issue is: I have a custom variable on the Manual QC Assessor called 'myvariablename'. If I do an advanced search
  * on MR Sessions joined with Manual QC Assessors, the alias for column name in the sql generated will end up being
  * something like: XNAT_QCMANUALASSESSORDATA_FIELD_MAP_XNAT_QCMANUALASSESSORDATA_FIELD_MAP_myvariablename

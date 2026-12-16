@@ -7,8 +7,7 @@
 <tr>
     <td valign="top" align="left">
         <div style="width:500px">Any DICOM C-STORE SCU, including scanner consoles or DICOM applications like
-            <a href="http://www.osirix-viewer.com">OsiriX</a> or <a href="http://nrg.wustl.edu/software/dicom-browser">DicomBrowser</a>,
-            can send files directly to this server.
+            <a href="http://www.osirix-viewer.com">OsiriX</a>, can send files directly to this server.
         </div>
 </tr>
 <tr id="option4">

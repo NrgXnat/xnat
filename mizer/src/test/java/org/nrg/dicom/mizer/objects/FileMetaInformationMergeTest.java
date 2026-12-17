@@ -16,6 +16,7 @@ import java.io.IOException;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.fail;
 
 /**
  * Merging the file meta information into a dataset whose Specific Character Set dcm4che does not treat as
@@ -114,6 +115,53 @@ public class FileMetaInformationMergeTest {
             assertArrayEquals(new String[] {"GB18030"}, readDataset.getStrings(Tag.SpecificCharacterSet));
             assertEquals(CHINESE_DESCRIPTION, readDataset.getString(Tag.StudyDescription));
         }
+    }
+
+    /**
+     * A single-valued multi-byte ISO 2022 set is refused by a plain merge too. Merged, written and read back, the
+     * meta group and the dataset's Japanese text come through unchanged.
+     */
+    @Test
+    public void iso2022Ir87InstanceIsMergedWrittenAndReadBack() throws IOException {
+        // "Head imaging" in JIS X 0208, which ISO 2022 IR 87 encodes.
+        final String japaneseDescription = "頭部撮影";
+        final Attributes dataset = dataset("ISO 2022 IR 87", japaneseDescription);
+        final Attributes fmi = fmiFor(dataset);
+        try {
+            new Attributes(dataset).addAll(fmi);
+            fail("dcm4che merged the meta group into an ISO 2022 IR 87 dataset; this test no longer covers the case");
+        } catch (IncompatibleSpecificCharacterSetException expected) {
+            // The plain merge is refused, as for GB18030.
+        }
+
+        Dcm4cheConvert.mergeFileMetaInformation(dataset, fmi, UID.ExplicitVRLittleEndian);
+        assertEquals("SCANNER_1_0", dataset.getString(Tag.ImplementationVersionName));
+        assertArrayEquals(new String[] {"ISO 2022 IR 87"}, dataset.getStrings(Tag.SpecificCharacterSet));
+
+        final Dcm4cheConvert.SplitAttributes split = Dcm4cheConvert.extractFmiFromDataset(dataset);
+        final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (final DicomOutputStream out = new DicomOutputStream(bytes, UID.ExplicitVRLittleEndian)) {
+            out.writeDataset(split.fmi, split.onlyDataset);
+        }
+        try (final DicomInputStream in = new DicomInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            final Attributes readFmi = in.readFileMetaInformation();
+            final Attributes readDataset = in.readDataset();
+            assertEquals("SCANNER_1_0", readFmi.getString(Tag.ImplementationVersionName));
+            assertFalse(readFmi.contains(Tag.SpecificCharacterSet));
+            assertEquals(japaneseDescription, readDataset.getString(Tag.StudyDescription));
+        }
+    }
+
+    /** A null or empty meta group adds nothing, and the dataset is left as it was. */
+    @Test
+    public void addingANullOrEmptyMetaGroupChangesNothing() {
+        final Attributes dataset = dataset("GB18030", CHINESE_DESCRIPTION);
+        final Attributes before = new Attributes(dataset);
+
+        Dcm4cheConvert.addFileMetaInformation(dataset, null);
+        Dcm4cheConvert.addFileMetaInformation(dataset, new Attributes());
+
+        assertEquals(before, dataset);
     }
 
     @Test

@@ -40,12 +40,16 @@ import static org.junit.Assert.assertTrue;
  * function statements, both sides of a condition, conditional else-branches, and {@code if}
  * conditions and bodies.
  *
- * <p><b>Scope of behavior change.</b> Of 22 forms measured against {@code origin/develop},
- * exactly one changed severity: {@link #variableToVariableInitializationIsTheOnlyBehaviorChange()}.
- * Every other form already failed before this work; only its message improved. That is the whole
- * upgrade risk, and it is narrow: a site breaks only if a script initialises one variable from
- * another that may be unset, and the derived variable is not then used in a way that already
- * failed.
+ * <p><b>Scope of behavior change.</b> Most forms fail on {@code origin/develop} too, with a raw
+ * {@code NullPointerException}; for those only the message differs. The upgrade risk is the forms
+ * that succeed there and fail here, because reading a variable with no value now fails wherever
+ * the read is:
+ * <ul>
+ * <li>initialising one variable from another, {@link #variableToVariableInitializationFails()};</li>
+ * <li>a variable the script declares with {@code describe}, read as a list element or as a
+ * function argument, even an argument the function ignores,
+ * {@link #aDescribedVariableWithNoValueFailsInAListOrFunctionArgument()}.</li>
+ * </ul>
  */
 public class NullVariableAcrossAssignmentFormsTests {
 
@@ -56,6 +60,12 @@ public class NullVariableAcrossAssignmentFormsTests {
 
     private static final String ORIGINAL_PATIENT_NAME = "Sample Patient";
     private static final String RAW_NPE = "Cannot invoke";
+
+    /** Declaring `subject` gives it a variable with no value, where an undeclared one has no variable at all. */
+    private static final String DESCRIBE_SUBJECT = "describe subject \"optional\"";
+    private static final String[] DESCRIBED_IN_LIST = {DESCRIBE_SUBJECT, "foo := { subject, \"b\" }", "(0010,0010) := \"anon\""};
+    /** newUID ignores its arguments. */
+    private static final String[] DESCRIBED_IN_IGNORED_ARGUMENT = {DESCRIBE_SUBJECT, "(0020,000E) := newUID[subject]"};
 
     /** Every form in which the unsupplied `subject` can be read. */
     private static Map<String, String[]> forms() {
@@ -79,6 +89,8 @@ public class NullVariableAcrossAssignmentFormsTests {
         f.put("if      block body var",      new String[]{"if ((0010,0010) ~ \".*\") { (0010,0010) := subject }"});
         f.put("fn(var) + bare var",          new String[]{"(0008,103e) := format[\"{0}\", subject]", "(0010,0010) := subject"});
         f.put("{var} + bare var",            new String[]{"foo := { subject }", "(0010,0010) := subject"});
+        f.put("described {var}",             DESCRIBED_IN_LIST);
+        f.put("described fn(var), unused",   DESCRIBED_IN_IGNORED_ARGUMENT);
         return f;
     }
 
@@ -130,14 +142,25 @@ public class NullVariableAcrossAssignmentFormsTests {
     }
 
     @Test
-    public void variableToVariableInitializationIsTheOnlyBehaviorChange() throws Exception {
-        // Of the 22 forms measured against origin/develop, this is the single one that changed
-        // severity: it used to succeed, leaving `foo` null, and now errors. Pinned explicitly
-        // because it is the entire upgrade risk of this change and belongs in the release note.
+    public void variableToVariableInitializationFails() throws Exception {
+        // Succeeds on origin/develop, leaving `foo` null. Pinned explicitly because it is part of
+        // the upgrade risk of this change and belongs in the release note.
         final AnonymizationResult result = applyWithoutSubject("foo := subject");
         assertEquals(AnonymizationResultSeverity.ERROR, result.getSeverity());
         assertTrue("expected the null variable to be named, got: " + result.getMessage(),
                 result.getMessage().contains("Variable 'subject' is null."));
+    }
+
+    @Test
+    public void aDescribedVariableWithNoValueFailsInAListOrFunctionArgument() throws Exception {
+        // Both succeed on origin/develop, where a declared variable reads as null in these
+        // positions. Pinned for the same reason as variable-to-variable initialization.
+        for (final String[] script : Arrays.asList(DESCRIBED_IN_LIST, DESCRIBED_IN_IGNORED_ARGUMENT)) {
+            final AnonymizationResult result = applyWithoutSubject(script);
+            final String description = String.join("; ", script) + " -> " + result.getMessage();
+            assertEquals(description, AnonymizationResultSeverity.ERROR, result.getSeverity());
+            assertTrue(description, result.getMessage().contains("Variable 'subject' is null."));
+        }
     }
 
     @Test

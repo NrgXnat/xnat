@@ -64,20 +64,18 @@ public class MizerException extends Exception {
      *
      * <p>Useful at user-facing boundaries that want to surface "what actually went wrong"
      * even when the top-level message is generic.
+     *
+     * <p>The walk ends at the first throwable it has already seen, since {@link Throwable#initCause}
+     * allows a chain that leads back into itself.
      */
     public static String rootCauseMessage(final Throwable t) {
-        Throwable current = t;
         Throwable deepest = t;
-        while (current != null) {
+        final Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable current = t; current != null && seen.add(current); current = current.getCause()) {
             final String m = current.getMessage();
             if (m != null && !m.isEmpty()) {
                 deepest = current;
             }
-            final Throwable next = current.getCause();
-            if (next == null || next == current) {
-                break;
-            }
-            current = next;
         }
         return describeMessage(deepest);
     }

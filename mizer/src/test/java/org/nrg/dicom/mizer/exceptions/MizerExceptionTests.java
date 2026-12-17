@@ -56,6 +56,15 @@ public class MizerExceptionTests {
         assertEquals("loop", MizerException.rootCauseMessage(self));
     }
 
+    @Test(timeout = 5000)
+    public void rootCauseMessageEndsWhenTheChainLeadsBackToItsStart() {
+        final RuntimeException first = new RuntimeException("first");
+        final RuntimeException second = new RuntimeException("second");
+        first.initCause(second);
+        second.initCause(first);
+        assertEquals("second", MizerException.rootCauseMessage(first));
+    }
+
     @Test
     public void formatCauseChainReturnsEmptyForNoCauses() {
         final RuntimeException simple = new RuntimeException("just one");

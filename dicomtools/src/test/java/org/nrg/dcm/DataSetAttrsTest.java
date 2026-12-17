@@ -62,30 +62,71 @@ public class DataSetAttrsTest {
     public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
     /**
-     * Writes a file that starts the way an Analyze 7.5 or NIfTI header does: a little-endian int32 giving the
-     * header size. Read as implicit VR little endian, that int is a tag in a group far above (0020,0011).
+     * Writes a little-endian Analyze 7.5 or NIfTI-1 header (size 348) or NIfTI-2 header (size 540) for a 64x64x32
+     * int16 image with 1 mm voxels. Both start with an int32 giving the header size; read as implicit VR little
+     * endian, that int is a tag in a group far above (0020,0011). A NIfTI header carries its magic ("n+1" or
+     * "n+2") and a voxel offset; an Analyze header, written for any name not ending in .nii, has neither.
      */
     static File writeHeaderFile(final File folder, final String name, final int headerSize) throws IOException {
         final ByteBuffer header = ByteBuffer.allocate(headerSize).order(ByteOrder.LITTLE_ENDIAN);
-        header.putInt(headerSize);
+        final short[]    dims   = {3, 64, 64, 32, 1, 1, 1, 1};
+        final boolean    nifti  = name.endsWith(".nii");
+        header.putInt(0, headerSize);
+        if (headerSize == 540) {
+            // NIfTI-2: magic at 4, datatype and bitpix at 12 and 14, dim[8] as int64 at 16, pixdim[8] as double
+            // at 104, vox_offset as int64 at 168.
+            header.position(4);
+            header.put(new byte[]{'n', '+', '2', 0, '\r', '\n', 0x1A, '\n'});
+            header.putShort(12, (short) 4).putShort(14, (short) 16);
+            for (int i = 0; i < dims.length; i++) {
+                header.putLong(16 + 8 * i, dims[i]);
+                header.putDouble(104 + 8 * i, 1.0);
+            }
+            header.putLong(168, 544);
+        } else {
+            // Analyze 7.5 / NIfTI-1: dim[8] as int16 at 40, datatype and bitpix at 70 and 72, pixdim[8] as float
+            // at 76, vox_offset as float at 108, magic at 344.
+            for (int i = 0; i < dims.length; i++) {
+                header.putShort(40 + 2 * i, dims[i]);
+                header.putFloat(76 + 4 * i, 1.0f);
+            }
+            header.putShort(70, (short) 4).putShort(72, (short) 16);
+            if (nifti) {
+                header.putFloat(108, 352.0f);
+                header.position(344);
+                header.put(new byte[]{'n', '+', '1', 0});
+            }
+        }
         final File file = new File(folder, name);
         Files.write(file.toPath(), header.array());
         return file;
     }
 
     /**
-     * An Analyze or NIfTI-1 header (size 348) is not DICOM. Read as implicit VR it parses as junk elements, and a
-     * read that goes as far as the pixel data runs into their pseudo-lengths and fails.
+     * An Analyze 7.5 header (size 348) is not DICOM. Read as implicit VR it parses as junk elements, and a read that
+     * goes as far as the pixel data runs into their pseudo-lengths and fails.
      */
     @Test
-    public final void rejectsAnAnalyzeOrNifti1HeaderAsNotDicom() throws IOException {
+    public final void rejectsAnAnalyzeHeaderAsNotDicom() throws IOException {
         final File header = writeHeaderFile(temporaryFolder.getRoot(), "image.4dfp.hdr", 348);
 
         assertThrows(IOException.class,
                      () -> DataSetAttrs.create(header.toURI(), RESTRUCTURER_KEYS, FileURIOpener.getInstance()));
     }
 
-    /** The same for a NIfTI-2 header (size 540). */
+    /** The same for a NIfTI-1 header, which also carries its magic and a voxel offset. */
+    @Test
+    public final void rejectsANifti1HeaderAsNotDicom() throws IOException {
+        final File header = writeHeaderFile(temporaryFolder.getRoot(), "image.nii", 348);
+
+        assertThrows(IOException.class,
+                     () -> DataSetAttrs.create(header.toURI(), RESTRUCTURER_KEYS, FileURIOpener.getInstance()));
+    }
+
+    /**
+     * A NIfTI-2 header (size 540) is refused too. Its magic follows the size directly and reads as the junk
+     * element's length, so this read fails whatever the window; the test pins that it stays refused.
+     */
     @Test
     public final void rejectsANifti2HeaderAsNotDicom() throws IOException {
         final File header = writeHeaderFile(temporaryFolder.getRoot(), "image.nii", 540);
@@ -215,8 +256,8 @@ public class DataSetAttrsTest {
     }
 
     /**
-     * An index that does not know its own bound reports the tag before the pixel data, which is where the read
-     * always stopped -- so one such index in the set keeps the window open for all of them.
+     * An index that does not know its own bound reports the tag before the pixel data. That is the floor, so such
+     * an index in the set leaves the window where it was.
      */
     @Test
     public final void keepsTheOldWindowForAnIndexThatDoesNotKnowItsBound() {

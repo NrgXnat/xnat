@@ -75,9 +75,9 @@ public final class DataSetAttrs implements Iterable<DicomAttributeIndex> {
      * A read that stops early can return those junk elements, or none at all, without error, and the file is
      * then cached as an object with no UIDs.
      * <p>
-     * For a session builder store the bound is (5200,9230): DicomAttributes.chain reaches into the per-frame
-     * functional groups, and every modality's attributes are registered on every store, so those sequences are
-     * what holds the window open.
+     * For a session builder store the highest bound its indices report is (5200,9230), the per-frame functional
+     * groups that DicomAttributes.chain reaches into. That sorts below the pixel data, so the read stops at the
+     * floor, as it did before 1.10.2.
      *
      * @param tags the indices the store will query.
      *

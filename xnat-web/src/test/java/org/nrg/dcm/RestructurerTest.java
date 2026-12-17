@@ -127,7 +127,10 @@ public class RestructurerTest {
     @Test
     public void leavesAnAnalyzeHeaderBesideTheDicomAlone() throws IOException {
         final File incoming = temporaryFolder.newFolder("incoming");
-        final File dicom    = _testDataDir.listFiles((dir, name) -> name.endsWith(".dcm"))[0];
+        final File[] dicoms = _testDataDir.listFiles((dir, name) -> name.endsWith(".dcm"));
+        assertNotNull("the test data directory is missing", dicoms);
+        assertTrue("the test data directory holds no .dcm file", dicoms.length > 0);
+        final File dicom    = dicoms[0];
         Files.copy(dicom.toPath(), new File(incoming, dicom.getName()).toPath());
 
         final File resourceDir = new File(incoming, "REGISTERED");

@@ -19,11 +19,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class SmtpHandlerMethodTest {
-    private final SpringBasedMailServiceImpl _mailService = new SpringBasedMailServiceImpl(new JavaMailSenderImpl());
+    private final JavaMailSenderImpl         _sender      = new JavaMailSenderImpl();
+    private final SpringBasedMailServiceImpl _mailService = new SpringBasedMailServiceImpl(_sender);
     private final NotificationsPreferences   _preferences = mock(NotificationsPreferences.class);
 
     @Test
-    public void theMailServiceStartsOffWhenSmtpIsDisabled() {
+    public void theMailServiceIsOffWhileSmtpIsDisabled() {
         when(_preferences.getSmtpEnabled()).thenReturn(false);
 
         new SmtpHandlerMethod(_mailService, _preferences);
@@ -32,21 +33,23 @@ public class SmtpHandlerMethodTest {
     }
 
     @Test
-    public void theMailServiceStartsOnWhenSmtpIsEnabled() {
-        when(_preferences.getSmtpEnabled()).thenReturn(true);
-
+    public void theMailServiceFollowsAChangeSavedOnAnotherNode() {
+        when(_preferences.getSmtpEnabled()).thenReturn(false);
         new SmtpHandlerMethod(_mailService, _preferences);
+
+        when(_preferences.getSmtpEnabled()).thenReturn(true);
 
         assertThat(_mailService.getSmtpEnabled()).isTrue();
     }
 
     @Test
-    public void theMailServiceFollowsALaterChange() {
+    public void aChangeEventLeavesSmtpEnabledToThePreferences() {
         when(_preferences.getSmtpEnabled()).thenReturn(false);
         final SmtpHandlerMethod handler = new SmtpHandlerMethod(_mailService, _preferences);
 
         handler.handlePreference("smtpEnabled", "true");
 
-        assertThat(_mailService.getSmtpEnabled()).isTrue();
+        assertThat(_mailService.getSmtpEnabled()).isFalse();
+        assertThat(_sender.getJavaMailProperties()).doesNotContainKey("smtpEnabled");
     }
 }

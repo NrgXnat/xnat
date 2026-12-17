@@ -3,6 +3,7 @@ package org.nrg.dicom.dicomedit;
 import org.antlr.v4.runtime.*;
 import org.antlr.v4.runtime.atn.PredictionMode;
 import org.antlr.v4.runtime.tree.ParseTree;
+import org.nrg.dicom.mizer.exceptions.MizerException;
 import org.nrg.dicom.mizer.exceptions.ScriptEvaluationRuntimeException;
 import org.nrg.dicom.mizer.tags.TagPath;
 import org.nrg.dicom.mizer.values.Value;
@@ -24,7 +25,6 @@ import java.util.Objects;
  *
  */
 public class TagPathFactory  {
-    private static final int MAX_INPUT_IN_MESSAGE = 120;
     private static final Logger logger = LoggerFactory.getLogger(TagPathFactory.class);
 
     public static TagPath createDE6Instance(final String string) {
@@ -54,15 +54,8 @@ public class TagPathFactory  {
             parser.getInterpreter().setPredictionMode(PredictionMode.SLL);
             return parser.tagpath();
         } catch (Exception e) {
-            throw new ScriptEvaluationRuntimeException("Failed creating DE6 Tagpath from '" + truncate(string, MAX_INPUT_IN_MESSAGE) + "': " + e.getMessage(), e);
+            throw new ScriptEvaluationRuntimeException("Failed creating DE6 Tagpath from '" + string + "': " + MizerException.describeMessage(e), e);
         }
-    }
-
-    private static String truncate(final String s, final int max) {
-        if (s == null || s.length() <= max) {
-            return s;
-        }
-        return s.substring(0, max - 1) + "…";
     }
 
     protected static TagPathParser.TagpathContext createTagPathParseTree(String tagPathString) {

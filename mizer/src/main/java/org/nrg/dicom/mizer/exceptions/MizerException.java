@@ -11,6 +11,10 @@ package org.nrg.dicom.mizer.exceptions;
 
 import org.nrg.dicom.mizer.service.MizerService;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
+
 /**
  * The primary class used to distinguish exceptions from operations in the {@link MizerService} and its components.
  *
@@ -62,6 +66,9 @@ public class MizerException extends Exception {
      *
      * <p>Returns the empty string if the throwable has no cause, or every cause is redundant.
      *
+     * <p>The walk ends at the first throwable it has already seen, since {@link Throwable#initCause}
+     * allows a chain that leads back into itself.
+     *
      * <p>Intended for user-facing surfaces like {@code AnonymizationResultError.getMessage()} that
      * want the full diagnostic chain without forcing the user to read a stack trace.
      *
@@ -75,18 +82,14 @@ public class MizerException extends Exception {
         }
         final StringBuilder shown = new StringBuilder(alreadyShown == null ? "" : alreadyShown);
         final StringBuilder out = new StringBuilder();
-        Throwable current = t.getCause();
-        while (current != null) {
+        final Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        seen.add(t);
+        for (Throwable current = t.getCause(); current != null && seen.add(current); current = current.getCause()) {
             final String msg = describeMessage(current);
             if (!shown.toString().contains(msg)) {
                 out.append("\ncaused by: ").append(msg);
                 shown.append('\n').append(msg);
             }
-            final Throwable next = current.getCause();
-            if (next == null || next == current) {
-                break;
-            }
-            current = next;
         }
         return out.toString();
     }

@@ -59,6 +59,25 @@ public class MizerExceptionTests {
         assertEquals("", chain);
     }
 
+    @Test(timeout = 5000)
+    public void formatCauseChainEndsWhenTheChainLeadsBackToItsStart() {
+        final RuntimeException first = new RuntimeException("first");
+        final RuntimeException second = new RuntimeException("second");
+        first.initCause(second);
+        second.initCause(first);
+        assertEquals("\ncaused by: second", MizerException.formatCauseChain(first, "first"));
+    }
+
+    @Test(timeout = 5000)
+    public void formatCauseChainEndsWhenTheChainLoopsBelowItsStart() {
+        final RuntimeException second = new RuntimeException("second");
+        final RuntimeException third = new RuntimeException("third");
+        second.initCause(third);
+        third.initCause(second);
+        final RuntimeException first = new RuntimeException("first", second);
+        assertEquals("\ncaused by: second\ncaused by: third", MizerException.formatCauseChain(first, "first"));
+    }
+
     @Test
     public void formatCauseChainHandlesNull() {
         assertEquals("", MizerException.formatCauseChain(null, ""));

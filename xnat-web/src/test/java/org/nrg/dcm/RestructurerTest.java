@@ -11,6 +11,9 @@ package org.nrg.dcm;
 import java.io.File;
 import java.io.FilenameFilter;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
 import java.util.List;
 
 import org.apache.tools.ant.Project;
@@ -20,7 +23,9 @@ import org.apache.tools.ant.types.FileSet;
 
 import static org.junit.Assert.*;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.nrg.framework.utilities.BasicXnatResourceLocator;
 import org.springframework.core.io.Resource;
 
@@ -29,6 +34,9 @@ import org.springframework.core.io.Resource;
  */
 public class RestructurerTest {
     private final static File tmpDir = new File(System.getProperty("java.io.tmpdir"));
+
+    @Rule
+    public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
     private final Project _antProject = new Project();
     private final File _testDataDir;
@@ -109,6 +117,40 @@ public class RestructurerTest {
 
         delete.setDir(o1);
         delete.execute();
+    }
+
+    /**
+     * An Analyze or NIfTI header and image beside the DICOM (a resource folder in an uploaded session) is left where it is,
+     * not taken for a second study. Taken for one, it had no Patient ID, so it became a study named "session"
+     * that never got a session XML, and the import failed.
+     */
+    @Test
+    public void leavesAnAnalyzeHeaderBesideTheDicomAlone() throws IOException {
+        final File incoming = temporaryFolder.newFolder("incoming");
+        final File dicom    = _testDataDir.listFiles((dir, name) -> name.endsWith(".dcm"))[0];
+        Files.copy(dicom.toPath(), new File(incoming, dicom.getName()).toPath());
+
+        final File resourceDir = new File(incoming, "REGISTERED");
+        assertTrue(resourceDir.mkdir());
+        final File header = new File(resourceDir, "image.4dfp.hdr");
+        Files.write(header.toPath(), ByteBuffer.allocate(348).order(ByteOrder.LITTLE_ENDIAN).putInt(348).array());
+        final File image = new File(resourceDir, "image.4dfp.img");
+        final ByteBuffer voxels = ByteBuffer.allocate(2 * (1000 + 4 + 64000)).order(ByteOrder.LITTLE_ENDIAN);
+        voxels.position(2000);    // zero background
+        voxels.putShort((short) 1).putShort((short) 1).putShort((short) 0).putShort((short) 0);
+        for (int voxel = 0; voxel < 64000; voxel++) {
+            voxels.putShort((short) (200 + (voxel * 37) % 800));
+        }
+        Files.write(image.toPath(), voxels.array());
+
+        final File destination = temporaryFolder.newFolder("prearc");
+        final Restructurer restructurer = new Restructurer(incoming, destination);
+        restructurer.run();
+
+        assertEquals(1, restructurer.getSessions().size());
+        assertFalse(new File(destination, "session").exists());
+        assertTrue("the header stays behind for the resource builders", header.isFile());
+        assertTrue("and so does the image", image.isFile());
     }
 
     /**

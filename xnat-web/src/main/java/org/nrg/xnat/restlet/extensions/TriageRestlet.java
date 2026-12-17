@@ -459,7 +459,7 @@ public class TriageRestlet extends SecureResource {
 	        		//should be relative to dir...
 	        		String fileRelativeName=this.relative(dir, f);
 	        		Object[] oarray = new Object[] { fileRelativeName, f.length(), constructURI(fileRelativeName),getPropertyFromManifest(f, TARGET),getPropertyFromManifest(f, USER),getPropertyFromManifest(f, DATE),getPropertyFromManifest(f, OVERWRITE),getPropertyFromManifest(f, EVENT_REASON),getPropertyFromManifest(f, FTARGET),getPropertyFromManifest(f, FORMAT),getPropertyFromManifest(f, CONTENT)};
-	        		if(this.canRead(proj, resoureDir)){
+	        		if(this.canRead(proj, new File(resoureDir, pXNAME))){
 	        			table.insertRow(oarray);
 	        		}
 	        	}
@@ -485,7 +485,7 @@ public class TriageRestlet extends SecureResource {
 		String resourcePath=projectPath+File.separator+ File.separator+"resources";
 		String path=URLDecoder.decode(escapedPath, "UTF-8");
 		File reqFile = new File (path);
-		if (reqFile.exists() && reqFile.isFile() && canRead(proj, new File(escapedPath))) {
+		if (reqFile.exists() && reqFile.isFile() && canRead(proj, reqFile)) {
 			sendFileRepresentation(reqFile);
 		} else {
 			this.getResponse().setStatus(Status.CLIENT_ERROR_NOT_FOUND,"Quarantine file not found.");

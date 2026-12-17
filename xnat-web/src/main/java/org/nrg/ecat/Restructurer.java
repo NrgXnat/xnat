@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
@@ -44,6 +45,7 @@ public final class Restructurer extends AbstractRestructurer {
     private final Variable[] sessionNameVars;
     private final String     sessionNameFormat;
     private final Project    project;
+    private final File       tempDirectory;
     private int scanNumber = 1;
 
     /**
@@ -59,6 +61,16 @@ public final class Restructurer extends AbstractRestructurer {
      * @param sessionNameFormat Format string for making session IDs from ECAT variables
      */
     public Restructurer(final File[] infiles, final File outdir, final Variable[] sessionNameVars, final String sessionNameFormat) {
+        this(infiles, outdir, sessionNameVars, sessionNameFormat, new File(System.getProperty("java.io.tmpdir")));
+    }
+
+    /**
+     * As {@link #Restructurer(File[], File, Variable[], String)}, with the directory uploads are unpacked under given
+     * rather than taken from java.io.tmpdir.
+     *
+     * @param tempDirectory The directory uploads are unpacked under: cleanup never deletes it or climbs past it
+     */
+    Restructurer(final File[] infiles, final File outdir, final Variable[] sessionNameVars, final String sessionNameFormat, final File tempDirectory) {
         super(log);
 
         if (sessionNameVars == null || sessionNameVars.length < 1) {
@@ -72,6 +84,7 @@ public final class Restructurer extends AbstractRestructurer {
         this.outdir = outdir;
         this.sessionNameVars = sessionNameVars;
         this.sessionNameFormat = sessionNameFormat;
+        this.tempDirectory = tempDirectory;
         project = new Project();
         project.setBaseDir(outdir);
     }
@@ -191,34 +204,76 @@ public final class Restructurer extends AbstractRestructurer {
             }
         }
 
-        // Remove any remaining empty directories within the inputs.
+        // Remove any remaining empty directories within the inputs, and then any parents that leaves empty.
         for (final File infile : infiles) {
             pruneEmptyDirectories(infile);
+            if (!infile.exists() && !Files.isSymbolicLink(infile.toPath())) {
+                deleteEmptyParents(infile.getAbsoluteFile().getParentFile(), floorFor(infile));
+            }
         }
 
         publishSuccess(masterObj, "done finding ECAT");
     }
 
     /**
-     * Deletes the directory if it is empty, then each parent the deletion leaves empty. Stops at the first directory
-     * that is not empty, at java.io.tmpdir, where uploads are unpacked, at a symlink (File.delete() removes a symlink
-     * whatever its target holds), and at {@code floor}, which is never deleted or climbed past. Directories are
-     * compared by their canonical (physical) paths, so a temp directory reached through a symlink is still recognized.
+     * Deletes the directory a file was moved out of if that left it empty, then each parent the deletion leaves empty,
+     * up to but not including {@code floor}, and stops at the first directory that still holds something.
+     * <p>
+     * Under the temp directory the floor is the temp directory itself, so the walk can go above the inputs: an upload
+     * is often unpacked into a folder below the one that was passed in, and the folders it leaves empty go too. The
+     * temp directory is never deleted. Elsewhere the floor keeps the walk within the inputs (see {@link #floorFor}).
+     * <p>
+     * Nothing is deleted if any directory between {@code directory} and the floor is a symbolic link:
+     * {@code File.delete()} removes a link whatever its target holds, and walking up through a link would delete
+     * directories outside it. Nothing is deleted either when a path can't be resolved, or the walk doesn't reach the
+     * floor. Directories are compared by their canonical (physical) paths, so a temp directory reached through a
+     * symbolic link is still recognized.
      *
      * @param directory The directory a file was just moved out of
-     * @param floor     The directory the walk must stop at, from {@link #floorFor(File)}
+     * @param floor     The directory the walk must stop at, from {@link #floorFor(File)}, or null to delete nothing
      */
-    private static void deleteEmptyParents(final File directory, final File floor) {
-        final Path tmpDir    = canonical(new File(System.getProperty("java.io.tmpdir"))).toPath();
-        final Path floorPath = canonical(floor).toPath();
-        for (File current = directory; current != null; current = current.getParentFile()) {
-            if (Files.isSymbolicLink(current.toPath())) {
+    private void deleteEmptyParents(final File directory, final File floor) {
+        final Path floorPath = canonicalPath(floor);
+        final Path tempPath  = canonicalPath(tempDirectory);
+        if (directory == null || floorPath == null || tempPath == null) {
+            return;
+        }
+        // Check the whole path down from the floor before deleting anything.
+        final Path       floorAsGiven = floor.toPath().toAbsolutePath().normalize();
+        final List<Path> emptiable    = new ArrayList<>();
+        for (Path current = directory.toPath().toAbsolutePath().normalize(); ; current = current.getParent()) {
+            if (current == null) {
+                log.debug("Not removing empty directories above {}: {} is not on its path", directory, floor);
                 return;
             }
-            final Path     path     = canonical(current).toPath();
-            final String[] contents = current.list();
-            if (path.equals(floorPath) || path.equals(tmpDir) || !path.startsWith(floorPath)
-                || contents == null || contents.length > 0 || !current.delete()) {
+            if (current.equals(floorAsGiven)) {
+                break;
+            }
+            if (Files.isSymbolicLink(current)) {
+                log.debug("Not removing empty directories above {}: {} is a symbolic link", directory, current);
+                return;
+            }
+            final Path physical = canonicalPath(current.toFile());
+            if (physical == null) {
+                return;
+            }
+            if (physical.equals(floorPath) || physical.equals(tempPath)) {
+                break;
+            }
+            if (!physical.startsWith(floorPath)) {
+                log.debug("Not removing empty directories above {}: {} is not under {}", directory, current, floor);
+                return;
+            }
+            emptiable.add(current);
+        }
+        for (final Path current : emptiable) {
+            if (!isEmptyDirectory(current)) {
+                return;
+            }
+            try {
+                Files.delete(current);
+            } catch (IOException e) {
+                log.warn("Unable to remove the empty directory {}", current, e);
                 return;
             }
         }
@@ -227,26 +282,41 @@ public final class Restructurer extends AbstractRestructurer {
     /**
      * Deletes the empty directories in the tree under {@code root}, deepest first, and {@code root} itself if that
      * leaves it empty. It never follows a symlink, so nothing outside the tree is touched and no link is deleted, and
-     * it never deletes java.io.tmpdir. A symlinked or plain-file root is left alone.
+     * it never deletes the temp directory. A symlinked or plain-file root is left alone. A directory that can't be read
+     * or deleted is logged and skipped, and the rest of the tree is still pruned.
      *
      * @param root An input that may be a directory
      */
-    private static void pruneEmptyDirectories(final File root) {
+    private void pruneEmptyDirectories(final File root) {
         final Path start = root.toPath();
         if (Files.isSymbolicLink(start) || !Files.isDirectory(start, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
-        final Path tmpDir = canonical(new File(System.getProperty("java.io.tmpdir"))).toPath();
+        final Path tempPath = canonicalPath(tempDirectory);
+        if (tempPath == null) {
+            return;
+        }
         try {
             // Without FOLLOW_LINKS a symlink is visited as a file, never entered.
             Files.walkFileTree(start, new SimpleFileVisitor<Path>() {
                 @Override
-                public FileVisitResult postVisitDirectory(final Path dir, final IOException failure) throws IOException {
-                    if (failure == null && !canonical(dir.toFile()).toPath().equals(tmpDir)) {
-                        try (final DirectoryStream<Path> entries = Files.newDirectoryStream(dir)) {
-                            if (!entries.iterator().hasNext()) {
-                                Files.delete(dir);
-                            }
+                public FileVisitResult visitFileFailed(final Path file, final IOException failure) {
+                    log.warn("Unable to read {} while removing empty directories under {}", file, root, failure);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult postVisitDirectory(final Path dir, final IOException failure) {
+                    if (failure != null) {
+                        log.warn("Unable to read {} while removing empty directories under {}", dir, root, failure);
+                        return FileVisitResult.CONTINUE;
+                    }
+                    final Path physical = canonicalPath(dir.toFile());
+                    if (physical != null && !physical.equals(tempPath) && isEmptyDirectory(dir)) {
+                        try {
+                            Files.delete(dir);
+                        } catch (IOException e) {
+                            log.warn("Unable to remove the empty directory {}", dir, e);
                         }
                     }
                     return FileVisitResult.CONTINUE;
@@ -258,21 +328,25 @@ public final class Restructurer extends AbstractRestructurer {
     }
 
     /**
-     * The directory that cleaning up after {@code file} must stop at. Under java.io.tmpdir, where uploads are unpacked,
-     * that is the temp directory itself. Elsewhere the cleanup stays within what the caller passed in: a directory
-     * input may be removed once it is empty, but not its parent, and the directory holding a file that was passed in
-     * directly is kept.
+     * The directory that cleaning up after {@code file} must stop at. Under the temp directory, where uploads are
+     * unpacked, that is the temp directory itself, whichever input the file came from. Elsewhere the cleanup stays
+     * within what the caller passed in: a directory input may be removed once it is empty, but not its parent, and the
+     * directory holding a file that was passed in directly is kept.
      *
-     * @param file A file that was moved out of one of the inputs
+     * @param file A file that was moved out of one of the inputs, or an input
      *
-     * @return The directory the cleanup stops at
+     * @return The directory the cleanup stops at, or null when a path can't be resolved
      */
     private File floorFor(final File file) {
-        final File tmpDir = new File(System.getProperty("java.io.tmpdir"));
-        final Path path   = absolute(file);
-        if (canonical(file).toPath().startsWith(canonical(tmpDir).toPath())) {
-            return tmpDir;
+        final Path physical = canonicalPath(file);
+        final Path tempPath = canonicalPath(tempDirectory);
+        if (physical == null || tempPath == null) {
+            return null;
         }
+        if (physical.startsWith(tempPath)) {
+            return tempDirectory;
+        }
+        final Path path = absolute(file);
         for (final File infile : infiles) {
             final Path input = absolute(infile);
             if (path.startsWith(input) && !path.equals(input)) {
@@ -283,15 +357,34 @@ public final class Restructurer extends AbstractRestructurer {
         return file.getAbsoluteFile().getParentFile();
     }
 
+    private static boolean isEmptyDirectory(final Path directory) {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            return false;
+        }
+        try (final DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
+            return !entries.iterator().hasNext();
+        } catch (IOException e) {
+            log.warn("Unable to read the directory {}", directory, e);
+            return false;
+        }
+    }
+
     private static Path absolute(final File file) {
         return file.toPath().toAbsolutePath().normalize();
     }
 
-    private static File canonical(final File file) {
+    /**
+     * The canonical (physical) path of a file, or null, logged, when it can't be resolved: callers then delete nothing.
+     */
+    private static Path canonicalPath(final File file) {
+        if (file == null) {
+            return null;
+        }
         try {
-            return file.getCanonicalFile();
-        } catch (IOException e) {
-            return file.getAbsoluteFile();
+            return file.getCanonicalFile().toPath();
+        } catch (IOException | InvalidPathException e) {
+            log.warn("Unable to resolve {}; leaving its directories in place", file, e);
+            return null;
         }
     }
 

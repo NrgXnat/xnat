@@ -8,8 +8,6 @@
  */
 package org.nrg.ecat;
 
-import org.junit.After;
-import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -20,24 +18,16 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.Assert.*;
+import static org.junit.Assume.assumeFalse;
 
 public class RestructurerTest {
     @Rule
     public final TemporaryFolder folder = new TemporaryFolder();
-
-    private String _tmpDir;
-
-    @Before
-    public void saveTmpDir() {
-        _tmpDir = System.getProperty("java.io.tmpdir");
-    }
-
-    @After
-    public void restoreTmpDir() {
-        System.setProperty("java.io.tmpdir", _tmpDir);
-    }
 
     /**
      * An upload is unpacked under java.io.tmpdir, which is often reached through a symlink (catalina.base pointing at
@@ -51,14 +41,13 @@ public class RestructurerTest {
         Files.createFile(tomcat.resolveSibling("startup.sh"));
         final Path link   = Files.createSymbolicLink(root.resolve("tomcat"), tomcat.getParent());
         final Path temp   = link.resolve("temp");
-        System.setProperty("java.io.tmpdir", temp.toString());
 
         // Two ECAT files in one directory, as an uploaded zip unpacks.
         final Path unpacked = Files.createDirectories(temp.resolve("prearc-unpack1").resolve("ECAT (PET)"));
         writeEcatFile(unpacked.resolve("scan_em.v"), "PATIENT1");
         writeEcatFile(unpacked.resolve("scan_nac.v"), "PATIENT1");
 
-        final Restructurer restructurer = restructure(root, unpacked.getParent().toFile());
+        final Restructurer restructurer = restructure(root, temp, unpacked.getParent().toFile());
 
         assertTrue("the symlink above the temp directory must survive", Files.isSymbolicLink(link));
         assertTrue(Files.isRegularFile(link.resolve("startup.sh")));
@@ -74,14 +63,14 @@ public class RestructurerTest {
     @Test
     public void testRunDeletesEmptiedParentsUpToAFullDirectory() throws IOException {
         final Path root  = folder.getRoot().toPath();
-        System.setProperty("java.io.tmpdir", root.toString());
-        final Path inbox = Files.createDirectories(root.resolve("inbox"));
+        final Path temp  = Files.createDirectories(root.resolve("tmp"));
+        final Path inbox = Files.createDirectories(temp.resolve("inbox"));
         Files.createFile(inbox.resolve("other.txt"));
         final Path deeper = Files.createDirectories(inbox.resolve("session").resolve("ECAT"));
         final Path em     = writeEcatFile(deeper.resolve("scan_em.v"), "PATIENT1");
         final Path nac    = writeEcatFile(deeper.resolve("scan_nac.v"), "PATIENT1");
 
-        final Restructurer restructurer = restructure(root, em.toFile(), nac.toFile());
+        final Restructurer restructurer = restructure(root, temp, em.toFile(), nac.toFile());
 
         assertFalse(Files.exists(inbox.resolve("session")));
         assertTrue(Files.isRegularFile(inbox.resolve("other.txt")));
@@ -89,22 +78,120 @@ public class RestructurerTest {
     }
 
     /**
-     * A symlink is never deleted, even when the directory it points at has been emptied.
+     * A symlink is never deleted, even when the directory it points at has been emptied, and nothing above it is
+     * deleted either.
      */
     @Test
     public void testRunLeavesAnEmptiedSymlinkedDirectory() throws IOException {
         final Path root   = folder.getRoot().toPath();
-        final Path target = Files.createDirectories(root.resolve("target"));
-        final Path inbox  = Files.createDirectories(root.resolve("inbox"));
+        final Path temp   = Files.createDirectories(root.resolve("tmp"));
+        final Path target = Files.createDirectories(temp.resolve("target"));
+        final Path inbox  = Files.createDirectories(temp.resolve("inbox"));
         final Path link   = Files.createSymbolicLink(inbox.resolve("linked"), target);
         final Path em     = writeEcatFile(link.resolve("scan_em.v"), "PATIENT1");
         final Path nac    = writeEcatFile(link.resolve("scan_nac.v"), "PATIENT1");
 
-        final Restructurer restructurer = restructure(root, em.toFile(), nac.toFile());
+        final Restructurer restructurer = restructure(root, temp, em.toFile(), nac.toFile());
 
         assertTrue(Files.isSymbolicLink(link));
         assertTrue(Files.isDirectory(target));
+        assertTrue(Files.isDirectory(inbox));
         assertSessionHasScans(restructurer, 2);
+    }
+
+    /**
+     * XNAT often unpacks an upload into a folder below the one it passes in. Under the temp directory the folders the
+     * moves empty are removed above the input too, up to, but not including, the temp directory.
+     */
+    @Test
+    public void testRunDeletesEmptiedParentsAboveTheInputUpToTheTempDirectory() throws IOException {
+        final Path root     = folder.getRoot().toPath();
+        final Path temp     = Files.createDirectories(root.resolve("tmp"));
+        final Path upload   = Files.createDirectories(temp.resolve("upload"));
+        final Path unzipped = Files.createDirectories(upload.resolve("unzipped"));
+        final Path scans    = Files.createDirectories(unzipped.resolve("ECAT"));
+        writeEcatFile(scans.resolve("scan_em.v"), "PATIENT1");
+        writeEcatFile(scans.resolve("scan_nac.v"), "PATIENT1");
+
+        final Restructurer restructurer = restructure(root, temp, scans.toFile());
+
+        assertFalse("the emptied folders above the input are removed", Files.exists(upload));
+        assertTrue("the temp directory must survive", Files.isDirectory(temp));
+        assertSessionHasScans(restructurer, 2);
+    }
+
+    /**
+     * When only the final pruning empties an input under the temp directory, the parents that leaves empty go too, up
+     * to the temp directory.
+     */
+    @Test
+    public void testRunDeletesParentsLeftEmptyByPruningAnInput() throws IOException {
+        final Path root     = folder.getRoot().toPath();
+        final Path temp     = Files.createDirectories(root.resolve("tmp"));
+        final Path upload   = Files.createDirectories(temp.resolve("upload"));
+        final Path unzipped = Files.createDirectories(upload.resolve("unzipped"));
+        Files.createDirectories(unzipped.resolve("__MACOSX").resolve("empty"));
+        writeEcatFile(unzipped.resolve("scan_em.v"), "PATIENT1");
+
+        final Restructurer restructurer = restructure(root, temp, unzipped.toFile());
+
+        assertFalse("the emptied folders above the input are removed", Files.exists(upload));
+        assertTrue("the temp directory must survive", Files.isDirectory(temp));
+        assertSessionHasScans(restructurer, 1);
+    }
+
+    /**
+     * A symlink inside an input, pointing elsewhere under the temp directory, is never walked through: the directories
+     * on its far side that the moves empty are left alone, and so is the link.
+     */
+    @Test
+    public void testRunDoesNotDeleteThroughASymlinkInsideAnInput() throws IOException {
+        final Path root   = folder.getRoot().toPath();
+        final Path temp   = Files.createDirectories(root.resolve("tmp"));
+        final Path other  = Files.createDirectories(temp.resolve("other"));
+        final Path sub    = Files.createDirectories(other.resolve("sub"));
+        final Path upload = Files.createDirectories(temp.resolve("upload"));
+        final Path link   = Files.createSymbolicLink(upload.resolve("link"), other);
+        writeEcatFile(sub.resolve("scan_em.v"), "PATIENT1");
+
+        final Restructurer restructurer = restructure(root, temp, upload.toFile());
+
+        assertTrue("the directory behind the link must survive", Files.isDirectory(sub));
+        assertTrue(Files.isDirectory(other));
+        assertTrue("the link must survive", Files.isSymbolicLink(link));
+        assertSessionHasScans(restructurer, 1);
+    }
+
+    /**
+     * A directory the final pruning can't delete is logged and skipped, and the rest of the input is still pruned.
+     */
+    @Test
+    public void testRunPrunesPastADirectoryItCannotDelete() throws IOException {
+        final Path root     = folder.getRoot().toPath();
+        final Path temp     = Files.createDirectories(root.resolve("tmp"));
+        final Path upload   = Files.createDirectories(temp.resolve("upload"));
+        final Path readOnly = Files.createDirectories(upload.resolve("read-only"));
+        final Path stuck    = Files.createDirectories(readOnly.resolve("empty"));
+        final List<Path> empties = new ArrayList<>();
+        for (final String name : new String[]{"a", "b", "c", "d", "e", "f", "g", "h"}) {
+            empties.add(Files.createDirectories(upload.resolve(name).resolve("empty")));
+        }
+        writeEcatFile(upload.resolve("scan_em.v"), "PATIENT1");
+        Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("r-x------"));
+        try {
+            assumeFalse("running as a user who can write anywhere", Files.isWritable(readOnly));
+
+            final Restructurer restructurer = restructure(root, temp, upload.toFile());
+
+            assertTrue("the directory that can't be deleted stays", Files.isDirectory(stuck));
+            for (final Path empty : empties) {
+                assertFalse("the empty directories beside it are removed: " + empty.getParent(), Files.exists(empty.getParent()));
+            }
+            assertTrue(Files.isDirectory(upload));
+            assertSessionHasScans(restructurer, 1);
+        } finally {
+            Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("rwx------"));
+        }
     }
 
     /**
@@ -114,12 +201,12 @@ public class RestructurerTest {
     @Test
     public void testRunNeverDeletesAboveADirectoryInputOutsideTheTempDirectory() throws IOException {
         final Path root = folder.getRoot().toPath();
-        System.setProperty("java.io.tmpdir", Files.createDirectories(root.resolve("tmp")).toString());
+        final Path temp = Files.createDirectories(root.resolve("tmp"));
         final Path inbox  = Files.createDirectories(root.resolve("data").resolve("ecat-inbox"));
         final Path upload = Files.createDirectories(inbox.resolve("upload"));
         writeEcatFile(upload.resolve("scan_em.v"), "PATIENT1");
 
-        final Restructurer restructurer = restructure(root, upload.toFile());
+        final Restructurer restructurer = restructure(root, temp, upload.toFile());
 
         assertTrue("the inbox above the input must survive", Files.isDirectory(inbox));
         assertFalse("the emptied input directory is removed", Files.exists(upload));
@@ -133,11 +220,11 @@ public class RestructurerTest {
     @Test
     public void testRunKeepsTheDirectoryOfAFileInputOutsideTheTempDirectory() throws IOException {
         final Path root = folder.getRoot().toPath();
-        System.setProperty("java.io.tmpdir", Files.createDirectories(root.resolve("tmp")).toString());
+        final Path temp = Files.createDirectories(root.resolve("tmp"));
         final Path inbox = Files.createDirectories(root.resolve("data").resolve("ecat-inbox"));
         final Path em    = writeEcatFile(inbox.resolve("scan_em.v"), "PATIENT1");
 
-        final Restructurer restructurer = restructure(root, em.toFile());
+        final Restructurer restructurer = restructure(root, temp, em.toFile());
 
         assertTrue(Files.isDirectory(inbox));
         assertSessionHasScans(restructurer, 1);
@@ -150,14 +237,14 @@ public class RestructurerTest {
     @Test
     public void testRunLeavesASymlinkedDirectoryInput() throws IOException {
         final Path root   = folder.getRoot().toPath();
-        System.setProperty("java.io.tmpdir", Files.createDirectories(root.resolve("tmp")).toString());
+        final Path temp = Files.createDirectories(root.resolve("tmp"));
         final Path target = Files.createDirectories(root.resolve("target"));
         final Path inbox  = Files.createDirectories(root.resolve("inbox"));
         final Path link   = Files.createSymbolicLink(inbox.resolve("linked"), target);
         writeEcatFile(link.resolve("scan_em.v"), "PATIENT1");
         writeEcatFile(link.resolve("scan_nac.v"), "PATIENT1");
 
-        final Restructurer restructurer = restructure(root, link.toFile());
+        final Restructurer restructurer = restructure(root, temp, link.toFile());
 
         assertTrue("the symlinked input must survive", Files.isSymbolicLink(link));
         assertTrue(Files.isDirectory(target));
@@ -171,13 +258,13 @@ public class RestructurerTest {
     @Test
     public void testRunDoesNotPruneThroughANestedSymlink() throws IOException {
         final Path root    = folder.getRoot().toPath();
-        System.setProperty("java.io.tmpdir", Files.createDirectories(root.resolve("tmp")).toString());
+        final Path temp = Files.createDirectories(root.resolve("tmp"));
         final Path outside = Files.createDirectories(root.resolve("elsewhere").resolve("empty"));
         final Path upload  = Files.createDirectories(root.resolve("inbox").resolve("upload"));
         final Path link    = Files.createSymbolicLink(upload.resolve("linked"), outside);
         writeEcatFile(upload.resolve("scan_em.v"), "PATIENT1");
 
-        final Restructurer restructurer = restructure(root, upload.toFile());
+        final Restructurer restructurer = restructure(root, temp, upload.toFile());
 
         assertTrue("the empty directory outside the input must survive", Files.isDirectory(outside));
         assertTrue("the nested link must survive", Files.isSymbolicLink(link));
@@ -191,10 +278,9 @@ public class RestructurerTest {
     public void testRunNeverRemovesTheTempDirectoryGivenAsInput() throws IOException {
         final Path root = folder.getRoot().toPath();
         final Path temp = Files.createDirectories(root.resolve("tmp"));
-        System.setProperty("java.io.tmpdir", temp.toString());
         writeEcatFile(temp.resolve("scan_em.v"), "PATIENT1");
 
-        final Restructurer restructurer = restructure(root, temp.toFile());
+        final Restructurer restructurer = restructure(root, temp, temp.toFile());
 
         assertTrue("the temp directory must survive", Files.isDirectory(temp));
         assertSessionHasScans(restructurer, 1);
@@ -209,11 +295,10 @@ public class RestructurerTest {
         final Path root     = folder.getRoot().toPath();
         final Path physical = Files.createDirectories(root.resolve("tomcat-9").resolve("temp"));
         final Path link     = Files.createSymbolicLink(root.resolve("tomcat"), physical.getParent());
-        System.setProperty("java.io.tmpdir", link.resolve("temp").toString());
         final Path unpack   = Files.createDirectories(physical.resolve("unpack").resolve("ECAT"));
         final Path em       = writeEcatFile(unpack.resolve("scan_em.v"), "PATIENT1");
 
-        final Restructurer restructurer = restructure(root, em.toFile());
+        final Restructurer restructurer = restructure(root, link.resolve("temp"), em.toFile());
 
         assertFalse("the emptied unpack directory is removed", Files.exists(physical.resolve("unpack")));
         assertTrue("the temp directory must survive", Files.isDirectory(physical));
@@ -221,9 +306,9 @@ public class RestructurerTest {
         assertSessionHasScans(restructurer, 1);
     }
 
-    private static Restructurer restructure(final Path root, final File... inputs) throws IOException {
+    private static Restructurer restructure(final Path root, final Path temp, final File... inputs) throws IOException {
         final File         prearc       = Files.createDirectories(root.resolve("prearc")).toFile();
-        final Restructurer restructurer = new Restructurer(inputs, prearc, new Variable[]{Variable.PATIENT_ID}, "%1$s");
+        final Restructurer restructurer = new Restructurer(inputs, prearc, new Variable[]{Variable.PATIENT_ID}, "%1$s", temp.toFile());
         restructurer.run();
         return restructurer;
     }

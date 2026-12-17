@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 
 import javax.mail.MessagingException;
 import javax.mail.internet.MimeMessage;
+import java.util.function.BooleanSupplier;
 
 @Service("mailService")
 public class SpringBasedMailServiceImpl extends AbstractMailServiceImpl {
@@ -29,7 +30,7 @@ public class SpringBasedMailServiceImpl extends AbstractMailServiceImpl {
 
     @Override
     public void sendMessage(MailMessage message) throws MessagingException {
-        if (_enabled) {
+        if (getSmtpEnabled()) {
             if (StringUtils.isBlank(message.getHtml())
                 && StringUtils.isBlank(message.getOnBehalfOf())
                 && (message.getAttachments() == null || message
@@ -54,11 +55,18 @@ public class SpringBasedMailServiceImpl extends AbstractMailServiceImpl {
     }
 
     public void setSmtpEnabled(boolean enabled) {
+        _enabled = () -> enabled;
+    }
+
+    /**
+     * Asks the supplier whether SMTP is enabled at each send, in place of a fixed value.
+     */
+    public void setSmtpEnabledSupplier(final BooleanSupplier enabled) {
         _enabled = enabled;
     }
 
     public boolean getSmtpEnabled() {
-        return _enabled;
+        return _enabled.getAsBoolean();
     }
 
     public JavaMailSender getJavaMailSender() {
@@ -88,5 +96,5 @@ public class SpringBasedMailServiceImpl extends AbstractMailServiceImpl {
 
     private final JavaMailSender _sender;
 
-    private boolean _enabled = true;
+    private volatile BooleanSupplier _enabled = () -> true;
 }

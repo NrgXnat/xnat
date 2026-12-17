@@ -25,9 +25,11 @@ import java.util.regex.Pattern;
 @Component
 public class SmtpHandlerMethod extends AbstractXnatPreferenceHandlerMethod {
     @Autowired
-    public SmtpHandlerMethod(final SpringBasedMailServiceImpl mailService) {
+    public SmtpHandlerMethod(final SpringBasedMailServiceImpl mailService, final NotificationsPreferences preferences) {
         super(NotificationsPreferences.class, SMTP_ENABLED, SMTP_HOSTNAME, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD, SMTP_PROTOCOL, SMTP_AUTH, SMTP_START_TLS, SMTP_SSL_TRUST);
         _mailService = mailService;
+        // Read at each send, so it can't drift from the stored setting.
+        _mailService.setSmtpEnabledSupplier(preferences::getSmtpEnabled);
     }
 
     /**
@@ -54,7 +56,6 @@ public class SmtpHandlerMethod extends AbstractXnatPreferenceHandlerMethod {
 
         switch (preference) {
             case SMTP_ENABLED:
-                _mailService.setSmtpEnabled(Boolean.parseBoolean(value));
                 break;
 
             case SMTP_HOSTNAME:

@@ -452,7 +452,7 @@ public class BaseMizerService implements MizerService {
         return mizerContext;
     }
 
-    private static final Pattern   VALID_VERSION_FORMAT    = Pattern.compile("^\\s*version\\s+\"(?<version>[\\d.]+)\"\\s*$", Pattern.MULTILINE);
+    private static final Pattern   VALID_VERSION_FORMAT    = Pattern.compile("^\\s*version\\s+\"(?<version>[\\d.]+)\"", Pattern.MULTILINE);
     private static final Pattern   INVALID_VERSION_FORMAT  = Pattern.compile("^.*(?<expression>version\\s*[:]?=\\s*\"[\\d.]+\").*$", Pattern.MULTILINE);
     private static final String    INVALID_VERSION_MESSAGE = "The Mizer service failed to find a Mizer implementation that knows how to handle your "
                                                              + "script, but also found what appears to be a malformed version declaration. The "

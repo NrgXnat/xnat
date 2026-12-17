@@ -118,4 +118,28 @@ public class BaseMizerServiceTest {
                      + "the format 'version \"X.Y\"', where X.Y is a valid version such as \"6.1\". The statement in your "
                      + "script is: version := \"6.1\"", thrown.getMessage());
     }
+
+    @Test
+    public void anUnhandledVersionIsNamed() throws MizerException {
+        assertEquals("No Mizer implementation handles script version '9.9'. Supported versions: [none registered].",
+                     unhandledVersionMessage("version \"9.9\"", "(0010,0010) := subject"));
+    }
+
+    @Test
+    public void anUnhandledVersionIsNamedWhenACommentFollowsTheDeclaration() throws MizerException {
+        assertEquals("No Mizer implementation handles script version '9.9'. Supported versions: [none registered].",
+                     unhandledVersionMessage("version \"9.9\" // target version", "(0010,0010) := subject"));
+    }
+
+    @Test
+    public void aScriptWithoutAVersionDeclarationIsReportedAsSuch() throws MizerException {
+        assertEquals("No Mizer implementation handles script version '<not declared>'. Supported versions: [none registered].",
+                     unhandledVersionMessage("(0010,0010) := subject"));
+    }
+
+    private static String unhandledVersionMessage(final String... statements) throws MizerException {
+        final MizerService service = new BaseMizerService(new ArrayList<>());
+        final MizerContextWithScript context = new MizerContextWithScript(Arrays.asList(statements));
+        return assertThrows(MizerException.class, () -> service.getMizer(context)).getMessage();
+    }
 }

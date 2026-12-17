@@ -40,6 +40,19 @@ public class DicomEditParseTreeVisitor extends DE6ParserBaseVisitor<Value> {
 
     private Map<String, Variable> variables = new HashMap<String, Variable>();
     private DicomObjectI dicomObject;
+    /**
+     * The most-recently-entered statement, retained so its line and text can be derived on the
+     * error path only. Holding the context costs a reference store per statement; deriving the
+     * text eagerly cost a string allocation per statement of every script for every object.
+     */
+    private DE6Parser.StatementContext currentStatement;
+    /**
+     * The number of consecutive delete statements being applied in one pass, starting at
+     * {@link #currentStatement}, or 0 when the current statement is not such a run.
+     */
+    private int batchedDeleteCount;
+    /** The last statement of the run counted by {@link #batchedDeleteCount}. */
+    private DE6Parser.StatementContext lastBatchedDelete;
 
     private static final Logger logger = LoggerFactory.getLogger(DicomEditParseTreeVisitor.class);
 
@@ -76,25 +89,94 @@ public class DicomEditParseTreeVisitor extends DE6ParserBaseVisitor<Value> {
         return variables.get(name);
     }
 
+    /**
+     * @return the source line of the most-recently-entered statement, or {@code null} if no
+     *         statement has been entered yet. Useful at the script-applicator boundary when
+     *         decorating an evaluation failure with location context. While a run of consecutive
+     *         deletes is being applied in one pass, this is the line of the first delete in the run.
+     */
+    public Integer getCurrentStatementLine() {
+        return currentStatement == null ? null : currentStatement.start.getLine();
+    }
+
+    /**
+     * @return the textual form of the most-recently-entered statement, or {@code null}.
+     *         Note: ANTLR's {@code ctx.getText()} concatenates tokens without their original
+     *         whitespace, so the result is a faithful but compact reconstruction. Reconstructing
+     *         it allocates, so this is called only when decorating an error. While a run of
+     *         consecutive deletes is being applied in one pass, the failing delete cannot be told
+     *         apart from its neighbours, so the text is the first delete of the run followed by a
+     *         note giving the size of the run and the lines it spans.
+     */
+    public String getCurrentStatementText() {
+        if (currentStatement == null) {
+            return null;
+        }
+        final String text = currentStatement.getText();
+        if (batchedDeleteCount < 2) {
+            return text;
+        }
+        return text + " [one of " + batchedDeleteCount + " consecutive deletes applied together, lines "
+               + currentStatement.start.getLine() + "-" + lastBatchedDelete.start.getLine() + "]";
+    }
+
+    /**
+     * Runs the script's top-level statements in order against the current DICOM object.
+     *
+     * <p>Delete statements are batched: each run of consecutive top-level deletes is resolved to
+     * its tag paths and handed to {@link DicomObjectI#delete(List)} in a single call, so the
+     * object is walked once for the whole run rather than once per statement. Scripts commonly
+     * list hundreds of deletes back to back, which makes the per-statement walk the dominant cost.
+     *
+     * <p>Only adjacent deletes are batched, because any other statement between two deletes may
+     * read or write an element that one of them removes; merging across it would reorder the
+     * script. A batched run leaves the same object as deleting each path in turn. Deletes nested
+     * in {@code if}/{@code else} blocks are not top-level statements and run one at a time through
+     * {@link #visitDelete}.
+     *
+     * <p>Batched deletes do not pass through {@link #visitStatement}, so this method keeps the
+     * statement reported by {@link #getCurrentStatementLine()} and
+     * {@link #getCurrentStatementText()} up to date for them itself. A failure resolving a
+     * delete's tag path is reported against that delete. A failure in the shared pass is reported
+     * against the run as a whole, since the pass does not say which path it was testing.
+     */
     @Override
     public Value visitScript(DE6Parser.ScriptContext ctx) {
         logger.debug("Encountered script.");
+        // The applicator reuses this visitor for every object, so forget the last object's statement.
+        this.currentStatement = null;
+        clearBatchedDeletes();
         final List<DE6Parser.StatementContext> statements = ctx.statement();
         int i = 0;
         while (i < statements.size()) {
             final List<TagPath> deletions = new ArrayList<>();
-            while (i < statements.size() && getDelete(statements.get(i)) != null) {
-                deletions.add(getTagPath(getDelete(statements.get(i++))));
+            final int runStart = i;
+            DE6Parser.DeleteContext delete;
+            while (i < statements.size() && (delete = getDelete(statements.get(i))) != null) {
+                currentStatement = statements.get(i);
+                deletions.add(getTagPath(delete));
+                i++;
             }
             if (deletions.isEmpty()) {
                 logger.debug("visit statement " + i + ": " + statements.get(i).getText());
                 this.visit(statements.get(i++));
             } else {
                 logger.debug("Encountered {} consecutive deletions", deletions.size());
+                // Left set if the pass throws, so the error can be reported against the run.
+                currentStatement = statements.get(runStart);
+                lastBatchedDelete = statements.get(i - 1);
+                batchedDeleteCount = deletions.size();
                 dicomObject.delete(deletions);
+                currentStatement = lastBatchedDelete;
+                clearBatchedDeletes();
             }
         }
         return new ConstantValue(null);
+    }
+
+    private void clearBatchedDeletes() {
+        batchedDeleteCount = 0;
+        lastBatchedDelete = null;
     }
 
     private static DE6Parser.DeleteContext getDelete(final DE6Parser.StatementContext statement) {
@@ -107,6 +189,7 @@ public class DicomEditParseTreeVisitor extends DE6ParserBaseVisitor<Value> {
 
     @Override
     public Value visitStatement(DE6Parser.StatementContext ctx) {
+        this.currentStatement = ctx;
         this.visit(ctx.getChild(0));
         return new ConstantValue(null);
     }
@@ -368,9 +451,17 @@ public class DicomEditParseTreeVisitor extends DE6ParserBaseVisitor<Value> {
         return new ConstantValue(values);
     }
 
+    /**
+     * Resolve a {@code variable} node appearing as a function argument or a list element.
+     *
+     * <p>Routed through {@link #extractVariableValue(String)} rather than dereferencing
+     * {@link #getVariable(String)} directly, so an undefined or null-valued variable in these
+     * positions reports the same actionable error as one on the right-hand side of an
+     * assignment instead of a raw {@code NullPointerException}. See XNAT-8499.
+     */
     @Override
     public Value visitVariable(DE6Parser.VariableContext ctx) {
-        return getVariable(ctx.ID().getText()).getValue();
+        return extractVariableValue(ctx.ID().getText());
     }
 
     /**
@@ -419,10 +510,16 @@ public class DicomEditParseTreeVisitor extends DE6ParserBaseVisitor<Value> {
 
     protected Value extractVariableValue(String id) {
         if (variables.containsKey(id)) {
-            return variables.get(id).getValue();
-        } else {
-            throw new ParseCancellationException("Unknown variable: " + id);
+            Value value = variables.get(id).getValue();
+            if (value == null) {
+                throw new ScriptEvaluationRuntimeException("Variable '" + id + "' is null.");
+            }
+            return value;
         }
+        // Reached by a variable the script reads only as a function argument or a list element:
+        // DiscoverVariablesTreeVisitor does not descend into those, so the variable is never
+        // registered or seeded from the context, even when a value is supplied.
+        throw new ParseCancellationException("Unknown variable: '" + id + "'");
     }
 
     @Override

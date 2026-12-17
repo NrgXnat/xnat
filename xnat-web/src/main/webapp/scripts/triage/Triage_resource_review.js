@@ -4,8 +4,6 @@
  *
  * Released under the Simplified BSD.
  */
-XNAT.app.TriageResourceReviewer = XNAT.app.TriageResourceReviewer || {};
-
 XNAT.app.TriageResourceReviewer={
 	escapeHtml:function(value){
 		return String(value==null?'':value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
@@ -33,11 +31,11 @@ XNAT.app.TriageResourceReviewer={
 	requestReviewFrom:function(button){
 		this.requestReview(button.getAttribute('data-url'),button.getAttribute('data-resource'),button.getAttribute('data-source'));
 	},
-	formatFileSize:function(bytes){
-		if(bytes==null || isNaN(bytes)){
+	formatFileSize:function(size){
+		var bytes=parseInt(size,10);
+		if(isNaN(bytes) || bytes<0){
 			return "Unknown";
 		}
-		bytes=parseInt(bytes,10);
 		if(bytes<1024){
 			return bytes+" B";
 		}else if(bytes<1048576){
@@ -49,22 +47,21 @@ XNAT.app.TriageResourceReviewer={
 		}
 	},
 	requestReview:function(url,resource,fsource){
-		this.url=url;
-		this.resource=resource;
-		this.fsource=this.sourceLabel(fsource);
+		// Each request carries its own values in the callback's argument, so overlapping requests cannot mix them up.
+		var request={url:url,resource:resource,fsource:this.sourceLabel(fsource)};
 
-		openModalPanel("review_resource","Loading file list for " + this.escapeHtml(this.fsource) + "...");
+		openModalPanel("review_resource","Loading file list for " + this.escapeHtml(request.fsource) + "...");
 
-		this.reviewCallback={
+		YAHOO.util.Connect.asyncRequest('GET',request.url+'/files?format=json',{
 			success:this.handleSuccess,
 			failure:this.handleFailure,
 			cache:false,
-			scope:this
-		};
-
-		YAHOO.util.Connect.asyncRequest('GET',this.url+'/files?format=json&XNAT_CSRF='+csrfToken,this.reviewCallback,null,this);
+			scope:this,
+			argument:request
+		},null);
 	},
 	handleSuccess:function(o){
+		var request=o.argument;
 		closeModalPanel("review_resource");
 
 		var files=[];
@@ -77,7 +74,7 @@ XNAT.app.TriageResourceReviewer={
 		}
 
 		if(!files || files.length===0){
-			showMessage("page_body","Info","No files found in resource " + this.escapeHtml(this.resource) + ".");
+			showMessage("page_body","Info","No files found in resource " + this.escapeHtml(request.resource) + ".");
 			return;
 		}
 
@@ -99,14 +96,14 @@ XNAT.app.TriageResourceReviewer={
 			html+='<tr style="background-color:'+bgColor+';">';
 			html+='<td style="padding:6px;">'+this.escapeHtml(fileName)+'</td>';
 			html+='<td style="padding:6px;text-align:right;">&nbsp;'+fileSize+'</td>';
-			html+='<td style="padding:6px;text-align:center;">&nbsp;<a href="'+this.escapeHtml(downloadURL)+'" style="text-decoration:none;" target="_blank">Download</a></td>';
+			html+='<td style="padding:6px;text-align:center;">&nbsp;<a href="'+this.escapeHtml(downloadURL)+'" style="text-decoration:none;" target="_blank" rel="noopener noreferrer">Download</a></td>';
 			html+='</tr>';
 		}
 
 		html+='</table>';
 
 		xmodal.open({
-			title:'Review: '+this.escapeHtml(this.fsource),
+			title:'Review: '+this.escapeHtml(request.fsource),
 			content:html,
 			width:640,
 			height:480,
@@ -122,7 +119,8 @@ XNAT.app.TriageResourceReviewer={
 	},
 	handleFailure:function(o){
 		closeModalPanel("review_resource");
-		var details=o.responseText ? ":<br><br>"+o.responseText : ".";
-		showMessage("page_body","Error","Failed to retrieve file listing"+details);
+		// The response is the server's error page; show its status rather than render it.
+		var status=o.status ? " (HTTP "+this.escapeHtml(o.status)+")" : "";
+		showMessage("page_body","Error","Failed to retrieve the file listing"+status+".");
 	}
 };

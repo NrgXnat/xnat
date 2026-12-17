@@ -590,7 +590,7 @@ public class DicomObjectFactory {
                     case "D" -> Optional.of(Period.ofDays(length));
                     default -> throw new IllegalArgumentException(String.format("Unknown age format in tag %s: '%s'", TagUtils.toString(tag), ageString));
                 };
-            } catch (Exception e) {
+            } catch (NumberFormatException | IndexOutOfBoundsException e) {
                 throw new IllegalArgumentException(String.format("Error parsing age in tag %s with value '%s': %s", TagUtils.toString(tag), ageString, e.getMessage()), e);
             }
         }

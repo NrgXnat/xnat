@@ -25,9 +25,11 @@ import java.util.regex.Pattern;
 @Component
 public class SmtpHandlerMethod extends AbstractXnatPreferenceHandlerMethod {
     @Autowired
-    public SmtpHandlerMethod(final SpringBasedMailServiceImpl mailService) {
+    public SmtpHandlerMethod(final SpringBasedMailServiceImpl mailService, final NotificationsPreferences preferences) {
         super(NotificationsPreferences.class, SMTP_ENABLED, SMTP_HOSTNAME, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD, SMTP_PROTOCOL, SMTP_AUTH, SMTP_START_TLS, SMTP_SSL_TRUST);
         _mailService = mailService;
+        // Startup raises no smtpEnabled change event.
+        _mailService.setSmtpEnabled(preferences.getSmtpEnabled());
     }
 
     /**

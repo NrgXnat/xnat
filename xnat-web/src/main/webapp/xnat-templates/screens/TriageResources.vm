@@ -71,6 +71,7 @@ $!template.setLayoutTemplate("/ScreenOnly.vm")
 			<td>$overwrite</td>	
 			<td>	
 				<button class="button1" onclick="window.location='${url}/files?format=zip';return false;">Download</button><br>
+				<button class="button1" data-url="$!esc.html($url)" data-resource="$!esc.html($resource)" data-source="$!esc.html($fsource)" onclick="XNAT.app.TriageResourceReviewer.requestReviewFrom(this);return false;">Review</button><br>
 				#if($user.checkFeature($project,"QuarantineReview"))
 					<button class="button1" onclick="XNAT.app.TriageResourceApprover.requestMove('$velocityCount','$resource','${src}/files','$target','$overwrite','$event_reason','$!format','$!content','$fsource','$date','$theuser');return false;">Approve</button><br>
 				#end

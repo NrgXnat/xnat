@@ -94,10 +94,10 @@ public class Anonymizer {
                 AnonymizationResult result = applicator.apply(inFile);
                 try {
                     if (result instanceof AnonymizationResultReject) {
-                        logger.info("File rejected: %s", inFile.getAbsolutePath());
+                        logger.info("File rejected: {}", inFile.getAbsolutePath());
                     }
                     else if (result instanceof AnonymizationResultError) {
-                        logger.error("Error processing %s", inFile.getAbsolutePath(), String.join("\n", result.getMessages()));
+                        logger.error("Error processing {}: {}", inFile.getAbsolutePath(), result.getMessage());
                     } else {
                         File parent = outFile.getAbsoluteFile().getParentFile();
                         if (!parent.exists()) {

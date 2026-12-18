@@ -7,7 +7,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.MalformedURLException;
-import java.net.URLDecoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -427,10 +426,10 @@ public class TriageRestlet extends SecureResource {
 	@SuppressWarnings("unchecked")
 	private void returnFileList(XnatProjectdata proj, String projectPath,String pXNAME) throws InvalidItemException, Exception {
 		
-		File dir = new File (projectPath+File.separator+ File.separator+"resources"+File.separator+pXNAME+File.separator+"files");
-		File resoureDir=new File (projectPath+File.separator+ File.separator+"resources");
+		File resourceDir = TriageResourcePaths.resourceDirectory(projectPath, pXNAME);
+		File dir = resourceDir == null ? null : new File(resourceDir, FILES);
 		//need to ignore .json files.
-		if (dir.exists() && dir.isDirectory()) {
+		if (dir != null && dir.isDirectory() && canRead(proj, resourceDir)) {
 			
 			ArrayList<File> fileList = new ArrayList<File>();
 			fileList.addAll(FileUtils.listFiles(dir,null,true));
@@ -459,9 +458,7 @@ public class TriageRestlet extends SecureResource {
 	        		//should be relative to dir...
 	        		String fileRelativeName=this.relative(dir, f);
 	        		Object[] oarray = new Object[] { fileRelativeName, f.length(), constructURI(fileRelativeName),getPropertyFromManifest(f, TARGET),getPropertyFromManifest(f, USER),getPropertyFromManifest(f, DATE),getPropertyFromManifest(f, OVERWRITE),getPropertyFromManifest(f, EVENT_REASON),getPropertyFromManifest(f, FTARGET),getPropertyFromManifest(f, FORMAT),getPropertyFromManifest(f, CONTENT)};
-	        		if(this.canRead(proj, resoureDir)){
-	        			table.insertRow(oarray);
-	        		}
+	        		table.insertRow(oarray);
 	        	}
 	        }
 		
@@ -481,11 +478,12 @@ public class TriageRestlet extends SecureResource {
 	
 	private void returnFile(XnatProjectdata proj, String projectPath,String pXNAME,String pFILE) throws InvalidItemException, Exception {
 		
-		String escapedPath=projectPath+File.separator+ File.separator+"resources"+File.separator+pXNAME+File.separator+"files"+File.separator+pFILE;
-		String resourcePath=projectPath+File.separator+ File.separator+"resources";
-		String path=URLDecoder.decode(escapedPath, "UTF-8");
-		File reqFile = new File (path);
-		if (reqFile.exists() && reqFile.isFile() && canRead(proj, new File(escapedPath))) {
+		// {FILE} matches one path segment: the rest of a nested file's path is in the remaining part.
+		String filePath = pFILE + getRequest().getResourceRef().getRemainingPart().replaceFirst("\\?.*$", "");
+		File resourceDir = TriageResourcePaths.resourceDirectory(projectPath, pXNAME);
+		File reqFile = TriageResourcePaths.resolveFile(resourceDir, filePath);
+		// The uploader is recorded once for the resource, so authorize against the resource, not the file.
+		if (reqFile != null && canRead(proj, resourceDir)) {
 			sendFileRepresentation(reqFile);
 		} else {
 			this.getResponse().setStatus(Status.CLIENT_ERROR_NOT_FOUND,"Quarantine file not found.");
@@ -1225,13 +1223,8 @@ private void deleteTriageResource(XnatProjectdata proj ,String projectPath,Strin
 	}
 	
 	boolean canRead(XnatProjectdata proj,File f) throws InvalidItemException, Exception{
-		boolean allowed=false;
-		if (Features.checkFeature(this.getUser(),proj.getSecurityTags().getHash().values(), "QuarantineReview") || StringUtils.equals(this.getUser().getUsername(),this.getUser(f))){
-            allowed= true;
-        }else{
-        	allowed= false;
-        }
-		return allowed;
+		final boolean canReview = Features.checkFeature(this.getUser(),proj.getSecurityTags().getHash().values(), "QuarantineReview");
+		return TriageResourcePaths.mayRead(this.getUser().getUsername(), canReview, canReview ? null : this.getUser(f));
 	}
 	
 	private boolean canEditDestination() throws Exception {

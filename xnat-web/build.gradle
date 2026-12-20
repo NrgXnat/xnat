@@ -264,6 +264,7 @@ dependencies {
     // --- Commons ---
     implementation libs.commons.beanutils
     implementation libs.commons.codec
+    implementation libs.commons.csv
     implementation libs.commons.collections
     implementation libs.commons.configuration
     implementation libs.commons.digester

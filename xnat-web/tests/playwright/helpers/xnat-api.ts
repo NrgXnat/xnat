@@ -21,6 +21,25 @@ export class XnatApi {
     return { 'Authorization': `Basic ${encoded}` };
   }
 
+  async createOrdinaryUser(username: string, password: string): Promise<void> {
+    const response = await this.request.post(`${this.baseUrl}/xapi/users`, {
+      headers: this.authHeader(),
+      data: {
+        username, password, firstName: 'CSV', lastName: 'Export',
+        email: `${username}@example.org`, enabled: true, verified: true,
+        authorization: { type: 'default', authUser: username, authMethod: 'localdb', authMethodId: 'localdb' },
+      },
+    });
+    expect(response.status()).toBe(201);
+  }
+
+  async disableUser(username: string): Promise<void> {
+    const response = await this.request.put(`${this.baseUrl}/xapi/users/${encodeURIComponent(username)}/enabled/false`, {
+      headers: this.authHeader(),
+    });
+    expect(response.ok()).toBe(true);
+  }
+
   // --- Site Config ---
 
   async getSiteConfig(property: string): Promise<string> {

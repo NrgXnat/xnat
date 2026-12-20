@@ -63,7 +63,9 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Nullable;
+import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
+import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
@@ -103,6 +105,16 @@ public class UsersApi extends AbstractXapiRestController {
         _userChangeRequestService = userChangeRequestService;
         _manager                  = manager;
         _service                  = service;
+    }
+
+    @ApiOperation("Download user profiles as CSV.")
+    @XapiRequestMapping(value = "export/csv", produces = "text/csv", method = GET, restrictTo = AccessLevel.Admin)
+    public void exportUsers(@RequestParam(value = "includeDisabled", defaultValue = "false") final boolean includeDisabled,
+                            final HttpServletResponse response) throws IOException {
+        response.setContentType("text/csv;charset=UTF-8");
+        response.setHeader("Content-Disposition", "attachment; filename=users.csv");
+        response.setHeader("Cache-Control", "no-store");
+        UserCsv.write(response.getWriter(), User.getAllUsers(_jdbcTemplate), getRolesAndUsers(), includeDisabled);
     }
 
     @ApiOperation(value = "Get list of users.",

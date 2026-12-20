@@ -10,6 +10,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.52.0",
+    "csv-parse": "^5.6.0",
     "dotenv": "^17.4.2"
   }
 }

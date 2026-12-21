@@ -125,8 +125,8 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
      *         another series, then the scans that match an existing scan by UID.
      */
     private List<ScanRename> planRenames() {
-        final List<ScanRename> idConflicts = new ArrayList<>();
-        final List<ScanRename> uidMatches  = new ArrayList<>();
+        final List<ScanRename> renames    = new ArrayList<>();
+        final List<ScanRename> uidMatches = new ArrayList<>();
 
         final List<String> usedIds = existing.getScans_scan().stream().map(XnatImagescandataI::getId).collect(Collectors.toList());
 
@@ -155,7 +155,7 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
 
             if (!hasUid) {
                 final XnatImagescandataI sameId = MergeUtils.getMatchingScanById(newScan.getId(), existing.getScans_scan());
-                if (sameId != null && StringUtils.isEmpty(sameId.getUid())) {
+                if (sameId != null && (StringUtils.equals(sameId.getUid(), newScan.getUid()) || StringUtils.isEmpty(sameId.getUid()))) {
                     //validate() lets this scan merge into the existing scan with its ID, which has no UID either
                     continue;
                 }
@@ -182,11 +182,10 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
 
             if (needsMove) {
                 //the scan id conflicted with a pre-existing one, so we have to rename this one.
-                idConflicts.add(new ScanRename(newScan, scanId, null));
+                renames.add(new ScanRename(newScan, scanId, null));
             }
         }
 
-        final List<ScanRename> renames = new ArrayList<>(idConflicts);
         renames.addAll(uidMatches);
         return renames;
     }
@@ -372,9 +371,8 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
         }
 
         final String label = cat.getLabel();
-        return RESOURCE_LABEL_DICOM.equals(label)
-               ? Paths.get(SCANS_DIR, destScanId, RESOURCE_LABEL_DICOM, "scan_" + destScanId + "_catalog.xml").toString()
-               : Paths.get(SCANS_DIR, destScanId, label, "scan_" + destScanId + "_" + label + "_catalog.xml").toString();
+        final String name  = RESOURCE_LABEL_DICOM.equals(label) ? "scan_" + destScanId + "_catalog.xml" : "scan_" + destScanId + "_" + label + "_catalog.xml";
+        return Paths.get(SCANS_DIR, destScanId, label, name).toString();
     }
 
     /**

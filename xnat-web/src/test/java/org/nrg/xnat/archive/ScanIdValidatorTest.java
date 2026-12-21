@@ -400,14 +400,12 @@ public class ScanIdValidatorTest {
     /**
      * Adds a scan to the existing session, with a DICOM catalog in the archive's standard layout.
      */
-    private XnatImagescandataI archived(final String id, final String uid) {
-        return archived(id, uid, catalog(DICOM, archive + "/SCANS/" + id + "/DICOM/" + catalogName(id, DICOM)));
+    private void archived(final String id, final String uid) {
+        archived(id, uid, catalog(DICOM, archive + "/SCANS/" + id + "/DICOM/" + catalogName(id, DICOM)));
     }
 
-    private XnatImagescandataI archived(final String id, final String uid, final XnatAbstractresourceI... resources) {
-        final XnatImagescandataI scan = scan(id, uid, Arrays.asList(resources));
-        existingScans.add(scan);
-        return scan;
+    private void archived(final String id, final String uid, final XnatAbstractresourceI... resources) {
+        existingScans.add(scan(id, uid, Arrays.asList(resources)));
     }
 
     /**
@@ -489,10 +487,7 @@ public class ScanIdValidatorTest {
         assertThat(catalogFile).exists();
         final CatCatalogBean catalog = CatalogUtils.getCatalog(catalogFile, PROJECT);
         assertThat(catalog).isNotNull();
-        final List<String> listed = new ArrayList<>();
-        for (final CatEntryI entry : catalog.getEntries_entry()) {
-            listed.add(entry.getUri());
-        }
+        final List<String> listed = catalog.getEntries_entry().stream().map(CatEntryI::getUri).toList();
         assertThat(listed).containsExactlyInAnyOrderElementsOf(fileNames(uid, label));
         for (final String name : fileNames(uid, label)) {
             assertThat(new File(catalogFile.getParentFile(), name)).exists();

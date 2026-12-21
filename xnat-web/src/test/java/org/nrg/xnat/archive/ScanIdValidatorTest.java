@@ -155,7 +155,8 @@ public class ScanIdValidatorTest {
     }
 
     @Test
-    public void aScanWithNoUidIsNotTakenForAnExistingScanWithNoUid() throws Exception {
+    public void aScanWithNoUidIsStillRefusedWhenAnExistingScanWithAnotherIdHasNoUid() throws Exception {
+        // Unchanged: validation takes two missing UIDs for a UID match under another ID, and refuses it.
         archived("3", null);
         uploaded("5", null);
 
@@ -163,6 +164,14 @@ public class ScanIdValidatorTest {
 
         assertThat(refused).isNotNull();
         assertThat(refused.getStatus()).isEqualTo(Status.CLIENT_ERROR_CONFLICT);
+        assertThat(refused).hasMessageContaining("same UID, but a different number (3)");
+    }
+
+    @Test
+    public void withOverrideAScanWithNoUidIsNotMarkedForRenamingOntoAnExistingScanWithNoUid() throws Exception {
+        archived("3", null);
+        uploaded("5", null);
+
         assertThat(validator(true, true).needsScanIdCorrection()).isFalse();
     }
 
@@ -230,6 +239,18 @@ public class ScanIdValidatorTest {
         assertThat(validator(true, false).call()).isTrue();
 
         assertHolds(scan, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml");
+        assertHolds(scan, "10-CT1", A, SECONDARY, "SCANS/10-CT1/secondary/scan_10-CT1_secondary_catalog.xml");
+    }
+
+    @Test
+    public void aResourceTheExistingScanDoesNotHaveUsesTheStandardLayout() throws Exception {
+        archived("10", C);
+        archived("10-CT1", A, catalog(DICOM, archive + "/SCANS/10-CT1/DICOM/older_name_catalog.xml"));
+        final XnatImagescandataI scan = uploaded("10", A, DICOM, SECONDARY);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(scan, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/older_name_catalog.xml");
         assertHolds(scan, "10-CT1", A, SECONDARY, "SCANS/10-CT1/secondary/scan_10-CT1_secondary_catalog.xml");
     }
 
@@ -328,6 +349,23 @@ public class ScanIdValidatorTest {
         refusedRename(validator(true, true));
         refusedRename(validator(true, false));
 
+        assertThat(prearchiveFiles()).isEqualTo(before);
+    }
+
+    @Test
+    public void twoScansOfOneSeriesAreRefusedWhenBothWouldBeRenamedOntoItsExistingScan() throws Exception {
+        // One series whose files carry two Series Numbers is built as two scans with one UID.
+        archived("10-CT1", A);
+        archived("10-CT2", B);
+        final XnatImagescandataI first  = uploaded("10", A);
+        final XnatImagescandataI second = uploaded("11", A);
+        final Map<String, String> before = prearchiveFiles();
+
+        final ClientException refused = refusedRename(validator(true, false));
+
+        assertThat(refused).hasMessageContaining("11").hasMessageContaining("10-CT1");
+        assertThat(first.getId()).isEqualTo("10");
+        assertThat(second.getId()).isEqualTo("11");
         assertThat(prearchiveFiles()).isEqualTo(before);
     }
 

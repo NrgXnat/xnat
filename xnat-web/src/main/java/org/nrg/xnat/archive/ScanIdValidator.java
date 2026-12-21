@@ -8,6 +8,7 @@ import org.nrg.action.ServerException;
 import org.nrg.framework.status.StatusProducer;
 import org.nrg.xdat.model.XnatAbstractresourceI;
 import org.nrg.xdat.model.XnatImagescandataI;
+import org.nrg.xdat.model.XnatResourcecatalogI;
 import org.nrg.xdat.om.XnatImagesessiondata;
 import org.nrg.xdat.om.XnatResourcecatalog;
 import org.nrg.xft.XFTItem;
@@ -18,6 +19,7 @@ import org.nrg.xnat.utils.CatalogUtils;
 import org.restlet.data.Status;
 import org.xml.sax.SAXException;
 
+import javax.annotation.Nullable;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileWriter;
@@ -149,13 +151,8 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
             final XnatImagescandataI newScan = preexistingMatch.getFirst();
             final XnatImagescandataI match   = preexistingMatch.get(1);
 
-            //use same catalog path as existing resource
-            final XnatResourcecatalog cat          = (XnatResourcecatalog) match.getFile().getFirst();
-            final String              archivedPath = cat.getUri();
-            final String              partialPath  = archivedPath.substring(archivedPath.lastIndexOf(SCANS_DIR));
-
             processing("Renaming scan " + newScan.getId() + " to " + match.getId() + " due to UID match.");
-            moveScan(newScan, match.getId(), newScan.getId(), partialPath);
+            moveScan(newScan, match.getId(), newScan.getId(), match);
 
             usedIds.add(match.getId());
         }
@@ -207,14 +204,15 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
     /**
      * Used to move a scan to a different scan ID within the prearchive, prior to transfer
      *
-     * @param srcScan             The new scan to move to.
-     * @param destScanId          The new scan ID.
-     * @param srcScanId           The original scan ID
-     * @param destScanCatalogPath Destination for new catalog
+     * @param srcScan      The new scan to move to.
+     * @param destScanId   The new scan ID.
+     * @param srcScanId    The original scan ID
+     * @param existingScan The scan in the existing session that the new scan is merging into, or null when the new scan
+     *                     is not merging into an existing scan.
      *
      * @throws ServerException When an error occurs moving the specified scan.
      */
-    private void moveScan(final XnatImagescandataI srcScan, final String destScanId, final String srcScanId, String destScanCatalogPath) throws ServerException {
+    private void moveScan(final XnatImagescandataI srcScan, final String destScanId, final String srcScanId, @Nullable final XnatImagescandataI existingScan) throws ServerException {
         for (final XnatAbstractresourceI resource : srcScan.getFile()) {
             final XnatResourcecatalog cat                = (XnatResourcecatalog) resource;
             final String              srcScanCatalogPath = cat.getUri();
@@ -232,16 +230,8 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
                 }
             }
 
-            if (destScanCatalogPath == null) {
-                if (RESOURCE_LABEL_DICOM.equals(cat.getLabel())) {
-                    destScanCatalogPath = Paths.get(SCANS_DIR, destScanId, RESOURCE_LABEL_DICOM,
-                                                    "scan_" + destScanId + "_catalog.xml").toString();
-                } else {
-                    destScanCatalogPath = Paths.get(SCANS_DIR, destScanId, cat.getLabel(),
-                                                    "scan_" + destScanId + "_" + cat.getLabel() + "_catalog.xml").toString();
-                }
-            }
-
+            // Each resource has its own catalog, so each gets its own destination.
+            final String destScanCatalogPath   = getDestCatalogPath(cat, destScanId, existingScan);
             final File   destCatalogFile       = new File(source.getPrearchivepath(), destScanCatalogPath);
             final String originalScanFolder    = new File(source.getPrearchivepath(), srcScanCatalogPath).getParent();
             final File   destinationScanFolder = destCatalogFile.getParentFile();
@@ -284,6 +274,35 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
         } catch (Throwable e) {
             throw new ServerException(e);
         }
+    }
+
+    /**
+     * Works out where a resource's catalog goes when its scan is moved to another scan ID.
+     *
+     * <p>A scan that is merging into an existing scan uses the catalog path of that scan's resource with the same
+     * label, so that the two resources end up in one folder with one catalog. Anything else gets the standard
+     * layout for the new scan ID: a scan that is not merging into an existing scan, a resource the existing scan
+     * doesn't have, and an existing resource that isn't a catalog under a scans folder.</p>
+     *
+     * @param cat          The resource in the prearchive session.
+     * @param destScanId   The new scan ID.
+     * @param existingScan The scan in the existing session that the new scan is merging into, or null.
+     *
+     * @return The catalog's path, relative to the prearchive session folder.
+     */
+    private static String getDestCatalogPath(final XnatResourcecatalog cat, final String destScanId, @Nullable final XnatImagescandataI existingScan) {
+        if (existingScan != null && MergeUtils.getMatchingResource(cat, existingScan.getFile()) instanceof XnatResourcecatalogI existingCat) {
+            final String archivedPath = existingCat.getUri();
+            final int    scansIndex   = StringUtils.lastIndexOf(archivedPath, SCANS_DIR);
+            if (scansIndex >= 0) {
+                return archivedPath.substring(scansIndex);
+            }
+        }
+
+        final String label = cat.getLabel();
+        return RESOURCE_LABEL_DICOM.equals(label)
+               ? Paths.get(SCANS_DIR, destScanId, RESOURCE_LABEL_DICOM, "scan_" + destScanId + "_catalog.xml").toString()
+               : Paths.get(SCANS_DIR, destScanId, label, "scan_" + destScanId + "_" + label + "_catalog.xml").toString();
     }
 
     /**

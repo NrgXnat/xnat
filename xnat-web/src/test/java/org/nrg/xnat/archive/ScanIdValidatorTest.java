@@ -1,0 +1,290 @@
+package org.nrg.xnat.archive;
+
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.nrg.action.ClientException;
+import org.nrg.framework.status.StatusMessage;
+import org.nrg.xdat.bean.CatCatalogBean;
+import org.nrg.xdat.bean.CatEntryBean;
+import org.nrg.xdat.model.CatEntryI;
+import org.nrg.xdat.model.XnatAbstractresourceI;
+import org.nrg.xdat.model.XnatImagescandataI;
+import org.nrg.xdat.om.XnatImagesessiondata;
+import org.nrg.xdat.om.XnatResourcecatalog;
+import org.nrg.xft.XFTItem;
+import org.nrg.xnat.helpers.prearchive.PrearcSession;
+import org.nrg.xnat.utils.CatalogUtils;
+import org.restlet.data.Status;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.Writer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * Scan ID correction when a prearchive session is merged into a session that already holds some of its series.
+ *
+ * <p>Series A, B, C and D are CT series that all have Series Number 10. A lone series with that number is built as
+ * scan "10"; several in one prearchive session are built as "10-CT1", "10-CT2" and so on.</p>
+ */
+public class ScanIdValidatorTest {
+    private static final String PROJECT   = "PROJ";
+    private static final String DICOM     = "DICOM";
+    private static final String SECONDARY = "secondary";
+    private static final String A         = "1.2.840.1";
+    private static final String B         = "1.2.840.2";
+    private static final String C         = "1.2.840.3";
+    private static final String D         = "1.2.840.4";
+
+    @Rule
+    public TemporaryFolder temporaryFolder = new TemporaryFolder();
+
+    private final List<XnatImagescandataI> existingScans = new ArrayList<>();
+    private final List<XnatImagescandataI> incomingScans = new ArrayList<>();
+
+    private File                 prearchive;
+    private String               archive;
+    private XnatImagesessiondata existing;
+    private XnatImagesessiondata incoming;
+    private PrearcSession        prearcSession;
+
+    @Before
+    public void setUp() throws Exception {
+        prearchive = temporaryFolder.newFolder("prearchive", PROJECT, "20260101_120000000", "SESSION");
+        archive    = new File(temporaryFolder.getRoot(), "archive/" + PROJECT + "/arc001/SESSION").getAbsolutePath();
+
+        existing = mock(XnatImagesessiondata.class);
+        doReturn(existingScans).when(existing).getScans_scan();
+
+        // The validator rewrites the prearchive session XML after each rename; the item here writes nothing.
+        final XFTItem item = mock(XFTItem.class);
+        when(item.clone()).thenReturn(item);
+        incoming = mock(XnatImagesessiondata.class);
+        doReturn(incomingScans).when(incoming).getScans_scan();
+        when(incoming.getPrearchivepath()).thenReturn(prearchive.getAbsolutePath());
+        when(incoming.getItem()).thenReturn(item);
+
+        prearcSession = mock(PrearcSession.class);
+        when(prearcSession.getProject()).thenReturn(PROJECT);
+        when(prearcSession.getSessionDir()).thenReturn(prearchive);
+    }
+
+    // A scan with more than one resource keeps a catalog for each.
+
+    @Test
+    public void aRenameForAnIdConflictKeepsACatalogForEachResource() throws Exception {
+        archived("10", A);
+        final XnatImagescandataI scan = uploaded("10", B, DICOM, SECONDARY);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(scan, "10-CT1", B, DICOM, "SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml");
+        assertHolds(scan, "10-CT1", B, SECONDARY, "SCANS/10-CT1/secondary/scan_10-CT1_secondary_catalog.xml");
+    }
+
+    @Test
+    public void aRenameForAUidMatchPutsEachResourceWhereTheExistingScanKeepsThatResource() throws Exception {
+        archived("10", C);
+        archived("10-CT1", A,
+                 catalog(SECONDARY, archive + "/SCANS/10-CT1/secondary/scan_10-CT1_secondary_catalog.xml"),
+                 catalog(DICOM, archive + "/SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml"));
+        final XnatImagescandataI scan = uploaded("10", A, DICOM, SECONDARY);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(scan, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml");
+        assertHolds(scan, "10-CT1", A, SECONDARY, "SCANS/10-CT1/secondary/scan_10-CT1_secondary_catalog.xml");
+    }
+
+    @Test
+    public void aRenameForAUidMatchUsesTheExistingCatalogsOwnName() throws Exception {
+        archived("10", C);
+        archived("10-CT1", A, catalog(DICOM, archive + "/SCANS/10-CT1/DICOM/older_name_catalog.xml"));
+        final XnatImagescandataI scan = uploaded("10", A);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(scan, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/older_name_catalog.xml");
+    }
+
+    @Test
+    public void aUidMatchWithAScanThatHasNoResourcesUsesTheStandardLayout() throws Exception {
+        archived("10", C);
+        archived("10-CT1", A, new XnatAbstractresourceI[0]);
+        final XnatImagescandataI scan = uploaded("10", A);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(scan, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml");
+    }
+
+    @Test
+    public void aUidMatchWithAScanWhoseResourceIsNotACatalogUsesTheStandardLayout() throws Exception {
+        final XnatAbstractresourceI notACatalog = mock(XnatAbstractresourceI.class);
+        when(notACatalog.getLabel()).thenReturn(DICOM);
+        archived("10", C);
+        archived("10-CT1", A, notACatalog);
+        final XnatImagescandataI scan = uploaded("10", A);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(scan, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml");
+    }
+
+    @Test
+    public void aUidMatchWithACatalogOutsideAScansFolderUsesTheStandardLayout() throws Exception {
+        archived("10", C);
+        archived("10-CT1", A, catalog(DICOM, "/data/elsewhere/series-a/catalog.xml"));
+        final XnatImagescandataI scan = uploaded("10", A);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(scan, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml");
+    }
+
+    private ScanIdValidator validator(final boolean allowSessionMerge, final boolean overrideExceptions) throws ClientException {
+        return new ScanIdValidator(StatusMessage.DO_NOT_TRACK, existing, incoming, prearcSession, allowSessionMerge, overrideExceptions);
+    }
+
+    private static ClientException refusedRename(final ScanIdValidator validator) {
+        final ClientException refused = catchThrowableOfType(validator::call, ClientException.class);
+        assertThat(refused).as("the rename is refused").isNotNull();
+        assertThat(refused.getStatus()).isEqualTo(Status.CLIENT_ERROR_CONFLICT);
+        assertThat(refused).hasMessageContaining("another scan");
+        return refused;
+    }
+
+    /**
+     * Adds a scan to the existing session, with a DICOM catalog in the archive's standard layout.
+     */
+    private XnatImagescandataI archived(final String id, final String uid) {
+        return archived(id, uid, catalog(DICOM, archive + "/SCANS/" + id + "/DICOM/" + catalogName(id, DICOM)));
+    }
+
+    private XnatImagescandataI archived(final String id, final String uid, final XnatAbstractresourceI... resources) {
+        final XnatImagescandataI scan = scan(id, uid, Arrays.asList(resources));
+        existingScans.add(scan);
+        return scan;
+    }
+
+    /**
+     * Adds a scan to the prearchive session and writes its files: two files and a catalog for each resource, laid
+     * out as a session build leaves them. The files are named for the series and resource they belong to.
+     */
+    private XnatImagescandataI uploaded(final String id, final String uid, final String... labels) throws IOException {
+        final List<XnatAbstractresourceI> resources = new ArrayList<>();
+        for (final String label : labels.length == 0 ? new String[]{DICOM} : labels) {
+            final String folder = "SCANS/" + id + "/" + label;
+            Files.createDirectories(new File(prearchive, folder).toPath());
+
+            final CatCatalogBean catalog = new CatCatalogBean();
+            for (final String name : fileNames(uid, label)) {
+                Files.writeString(new File(prearchive, folder + "/" + name).toPath(), name);
+                final CatEntryBean entry = new CatEntryBean();
+                entry.setUri(name);
+                catalog.addEntries_entry(entry);
+            }
+
+            final String catalogPath = folder + "/" + catalogName(id, label);
+            try (final Writer writer = Files.newBufferedWriter(new File(prearchive, catalogPath).toPath())) {
+                catalog.toXML(writer, true);
+            }
+            resources.add(catalog(label, catalogPath));
+        }
+
+        final XnatImagescandataI scan = scan(id, uid, resources);
+        incomingScans.add(scan);
+        return scan;
+    }
+
+    private static XnatImagescandataI scan(final String id, final String uid, final List<XnatAbstractresourceI> resources) {
+        final AtomicReference<String> currentId = new AtomicReference<>(id);
+        final XnatImagescandataI      scan      = mock(XnatImagescandataI.class);
+        when(scan.getId()).thenAnswer(invocation -> currentId.get());
+        doAnswer(invocation -> {
+            currentId.set(invocation.getArgument(0));
+            return null;
+        }).when(scan).setId(anyString());
+        when(scan.getUid()).thenReturn(uid);
+        when(scan.getXSIType()).thenReturn("xnat:ctScanData");
+        doReturn(resources).when(scan).getFile();
+        return scan;
+    }
+
+    private static XnatResourcecatalog catalog(final String label, final String uri) {
+        final AtomicReference<String> currentUri = new AtomicReference<>(uri);
+        final XnatResourcecatalog     catalog    = mock(XnatResourcecatalog.class);
+        when(catalog.getLabel()).thenReturn(label);
+        when(catalog.getUri()).thenAnswer(invocation -> currentUri.get());
+        doAnswer(invocation -> {
+            currentUri.set(invocation.getArgument(0));
+            return null;
+        }).when(catalog).setUri(anyString());
+        return catalog;
+    }
+
+    private static String catalogName(final String id, final String label) {
+        return DICOM.equals(label) ? "scan_" + id + "_catalog.xml" : "scan_" + id + "_" + label + "_catalog.xml";
+    }
+
+    private static List<String> fileNames(final String uid, final String label) {
+        return Arrays.asList(uid + "." + label + ".1.dcm", uid + "." + label + ".2.dcm");
+    }
+
+    /**
+     * Asserts that the scan has the ID, and that its resource's catalog is at the path in the prearchive session,
+     * lists that series' files for the resource and has them beside it.
+     */
+    private void assertHolds(final XnatImagescandataI scan, final String id, final String uid, final String label, final String catalogPath) {
+        assertThat(scan.getId()).isEqualTo(id);
+
+        final List<XnatAbstractresourceI> resources = scan.getFile();
+        final XnatAbstractresourceI resource = resources.stream().filter(candidate -> label.equals(candidate.getLabel())).findFirst().orElseThrow();
+        assertThat(((XnatResourcecatalog) resource).getUri()).isEqualTo(catalogPath);
+
+        final File catalogFile = new File(prearchive, catalogPath);
+        assertThat(catalogFile).exists();
+        final CatCatalogBean catalog = CatalogUtils.getCatalog(catalogFile, PROJECT);
+        assertThat(catalog).isNotNull();
+        final List<String> listed = new ArrayList<>();
+        for (final CatEntryI entry : catalog.getEntries_entry()) {
+            listed.add(entry.getUri());
+        }
+        assertThat(listed).containsExactlyInAnyOrderElementsOf(fileNames(uid, label));
+        for (final String name : fileNames(uid, label)) {
+            assertThat(new File(catalogFile.getParentFile(), name)).exists();
+        }
+    }
+
+    /**
+     * Every file in the prearchive session with its content, to show that nothing was moved or rewritten.
+     */
+    private Map<String, String> prearchiveFiles() throws IOException {
+        final Map<String, String> files = new TreeMap<>();
+        final Path                root  = prearchive.toPath();
+        try (final Stream<Path> paths = Files.walk(root)) {
+            for (final Path path : paths.filter(Files::isRegularFile).toList()) {
+                files.put(root.relativize(path).toString(), Files.readString(path));
+            }
+        }
+        return files;
+    }
+}

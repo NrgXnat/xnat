@@ -139,7 +139,9 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
             }
 
             //find matching scan by UID
-            final XnatImagescandataI match2 = MergeUtils.getMatchingScanByUID(newScan, existing.getScans_scan());//match by UID
+            //two scans with no UID are not known to be the same series, so a scan with no UID has no match by UID
+            final boolean            hasUid = StringUtils.isNotBlank(newScan.getUid());
+            final XnatImagescandataI match2 = hasUid ? MergeUtils.getMatchingScanByUID(newScan, existing.getScans_scan()) : null;
             if (match2 != null) {
                 if ((!StringUtils.equals(match2.getId(), newScan.getId())) || match2.getId().contains("-" + modalityCode)) {
                     //this UID has been mapped to a different scan ID (or possibly different file system path)
@@ -149,6 +151,14 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
                 }
                 //scan with matching UID is done (whether their ID's matched or not)
                 continue;
+            }
+
+            if (!hasUid) {
+                final XnatImagescandataI sameId = MergeUtils.getMatchingScanById(newScan.getId(), existing.getScans_scan());
+                if (sameId != null && StringUtils.isEmpty(sameId.getUid())) {
+                    //validate() lets this scan merge into the existing scan with its ID, which has no UID either
+                    continue;
+                }
             }
 
             String  scanId    = newScan.getId();
@@ -185,11 +195,15 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
      * Refuses a set of renames in which one scan would be moved to an ID that another scan in the prearchive session
      * still has.
      *
-     * <p>The renames are applied one after another, and each moves a scan's files and catalogs into the folder for
-     * its new ID. If another scan is still in that folder, its catalog is replaced and its files are left in no
-     * catalog, and nothing later notices. That happens when a scan is given an ID that a later scan in the list has
-     * not yet been moved away from, or that an earlier scan in the list was given. A rename to an ID that an earlier
-     * rename has already freed is fine.</p>
+     * <p>The renames are applied one after another, and each moves a scan's files and catalogs to where its new ID
+     * keeps them. If another scan is still there, its catalog is replaced and its files are left in no catalog, and
+     * nothing later notices. That happens when a scan is given an ID that a later scan in the list has not yet been
+     * moved away from, or that an earlier scan in the list was given. A rename to an ID that an earlier rename has
+     * already freed is fine.</p>
+     *
+     * <p>The check goes by scan ID, not by path. A session build keeps each scan of the prearchive session in the
+     * folder named for its ID. A scan that is merging into an existing scan goes where that scan keeps its catalog,
+     * which is the folder named for the existing scan's ID in an archive that XNAT laid out.</p>
      *
      * @param renames The renames in the order they are applied.
      *
@@ -251,7 +265,7 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
                     // call() renames the new scan to the existing scan's ID, so that the two merge.
                     needsScanIdCorrection = true;
                 } else if (!overrideExceptions) {
-                    // Two scans with no UID are not known to be the same series, so they are never merged this way.
+                    // A scan with no UID gets here too: it is never renamed onto another scan with no UID.
                     throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "Session already contains a scan with the same UID, but a different number (" + matchByUid.getId() + ").", new Exception());
                 }
             }

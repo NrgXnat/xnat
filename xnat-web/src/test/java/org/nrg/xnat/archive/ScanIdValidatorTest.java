@@ -167,6 +167,31 @@ public class ScanIdValidatorTest {
     }
 
     @Test
+    public void aScanWithNoUidIsNotRenamedOntoAnotherScanWithNoUid() throws Exception {
+        archived("3", null);
+        archived("5", null);
+        archived("10-CT1", A);
+        final XnatImagescandataI noUid = uploaded("5", null);
+        final XnatImagescandataI scanA = uploaded("10", A);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(noUid, "5", null, DICOM, "SCANS/5/DICOM/scan_5_catalog.xml");
+        assertHolds(scanA, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml");
+    }
+
+    @Test
+    public void aScanWithNoUidWhoseIdBelongsToAnotherSeriesGetsANewId() throws Exception {
+        archived("3", null);
+        archived("7", A);
+        final XnatImagescandataI noUid = uploaded("7", null);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(noUid, "7-CT1", null, DICOM, "SCANS/7-CT1/DICOM/scan_7-CT1_catalog.xml");
+    }
+
+    @Test
     public void aScanThatMatchesByIdAndUidNeedsNoCorrection() throws Exception {
         archived("10-CT1", A);
         archived("10-CT2", B);

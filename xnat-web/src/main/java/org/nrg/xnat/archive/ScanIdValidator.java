@@ -27,7 +27,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -86,15 +86,47 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
      *
      * @return Returns <pre>true</pre> if any scan IDs were modified, <pre>false</pre> otherwise.
      *
+     * @throws ClientException When a scan would have to be renamed to an ID that another scan in the prearchive
+     *                         session still has. Nothing has been renamed when this is thrown.
      * @throws ServerException When an error occurs during scan ID correction.
      */
     @Override
-    public Boolean call() throws ServerException {
+    public Boolean call() throws ClientException, ServerException {
         if (!needsScanIdCorrection) {
             return false;
         }
 
-        final List<List<XnatImagescandataI>> preexistingMatches = new ArrayList<>();
+        final List<ScanRename> renames = planRenames();
+        checkForCollisions(renames);
+        for (final ScanRename rename : renames) {
+            final String originalScanId = rename.scan().getId();
+            processing("Renaming scan " + originalScanId + " to " + rename.newId() + " due to " + (rename.existingScan() == null ? "ID conflict" : "UID match") + ".");
+            moveScan(rename.scan(), rename.newId(), originalScanId, rename.existingScan());
+        }
+        return true;
+    }
+
+    /**
+     * A scan in the prearchive session that is to be moved to another scan ID.
+     *
+     * @param scan         The scan in the prearchive session.
+     * @param newId        The ID to give it.
+     * @param existingScan The scan in the existing session that holds the same series, when the scan is renamed to
+     *                     merge into it. Null when the scan is renamed because an existing scan with another series
+     *                     has its ID.
+     */
+    private record ScanRename(XnatImagescandataI scan, String newId, @Nullable XnatImagescandataI existingScan) {
+    }
+
+    /**
+     * Works out which scans in the prearchive session are to be renamed, without renaming any.
+     *
+     * @return The renames in the order they are applied: first the scans whose ID belongs to an existing scan with
+     *         another series, then the scans that match an existing scan by UID.
+     */
+    private List<ScanRename> planRenames() {
+        final List<ScanRename> idConflicts = new ArrayList<>();
+        final List<ScanRename> uidMatches  = new ArrayList<>();
 
         final List<String> usedIds = existing.getScans_scan().stream().map(XnatImagescandataI::getId).collect(Collectors.toList());
 
@@ -112,18 +144,17 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
                 if ((!StringUtils.equals(match2.getId(), newScan.getId())) || match2.getId().contains("-" + modalityCode)) {
                     //this UID has been mapped to a different scan ID (or possibly different file system path)
                     //update the prearc session to match
-                    //place them in an array and process them after the others, to avoid temporary conflicts
-                    preexistingMatches.add(Arrays.asList(newScan, match2));
+                    //these are applied after the others, to avoid temporary conflicts
+                    uidMatches.add(new ScanRename(newScan, match2.getId(), match2));
                 }
                 //scan with matching UID is done (whether their ID's matched or not)
                 continue;
             }
 
-            final String originalScanId = newScan.getId();
-            String       scanId         = newScan.getId();
-            String       scanStub       = null;
-            int          count          = 1;
-            boolean      needsMove      = false;
+            String  scanId    = newScan.getId();
+            String  scanStub  = null;
+            int     count     = 1;
+            boolean needsMove = false;
 
             if (scanId.matches("^.*-" + modalityCode + "[0-9]+$")) {
                 scanStub = scanId.substring(0, scanId.lastIndexOf("-"));
@@ -141,22 +172,44 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
 
             if (needsMove) {
                 //the scan id conflicted with a pre-existing one, so we have to rename this one.
-                processing("Renaming scan " + newScan.getId() + " to " + scanId + " due to ID conflict.");
-                moveScan(newScan, scanId, originalScanId, null);
+                idConflicts.add(new ScanRename(newScan, scanId, null));
             }
         }
 
-        //process previously matched scans
-        for (final List<XnatImagescandataI> preexistingMatch : preexistingMatches) {
-            final XnatImagescandataI newScan = preexistingMatch.getFirst();
-            final XnatImagescandataI match   = preexistingMatch.get(1);
+        final List<ScanRename> renames = new ArrayList<>(idConflicts);
+        renames.addAll(uidMatches);
+        return renames;
+    }
 
-            processing("Renaming scan " + newScan.getId() + " to " + match.getId() + " due to UID match.");
-            moveScan(newScan, match.getId(), newScan.getId(), match);
-
-            usedIds.add(match.getId());
+    /**
+     * Refuses a set of renames in which one scan would be moved to an ID that another scan in the prearchive session
+     * still has.
+     *
+     * <p>The renames are applied one after another, and each moves a scan's files and catalogs into the folder for
+     * its new ID. If another scan is still in that folder, its catalog is replaced and its files are left in no
+     * catalog, and nothing later notices. That happens when a scan is given an ID that a later scan in the list has
+     * not yet been moved away from, or that an earlier scan in the list was given. A rename to an ID that an earlier
+     * rename has already freed is fine.</p>
+     *
+     * @param renames The renames in the order they are applied.
+     *
+     * @throws ClientException When a rename would collide with another scan. Nothing has been renamed.
+     */
+    private void checkForCollisions(final List<ScanRename> renames) throws ClientException {
+        final Map<String, XnatImagescandataI> scansById = new HashMap<>();
+        for (final XnatImagescandataI scan : source.getScans_scan()) {
+            scansById.put(scan.getId(), scan);
         }
-        return true;
+
+        for (final ScanRename rename : renames) {
+            final XnatImagescandataI scan   = rename.scan();
+            final XnatImagescandataI holder = scansById.get(rename.newId());
+            if (holder != null && holder != scan) {
+                throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "Scan " + scan.getId() + " would be renamed to " + rename.newId() + " to fit the existing session, but another scan in the prearchive session has that ID.", new Exception());
+            }
+            scansById.remove(scan.getId());
+            scansById.put(rename.newId(), scan);
+        }
     }
 
     /**

@@ -243,11 +243,16 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
                 }
             }
             final XnatImagescandataI matchByUid = MergeUtils.getMatchingScanByUID(newScan, existing.getScans_scan());//match by UID
-            if (matchByUid != null) {
-                if (matchById == null || !StringUtils.equals(matchById.getId(), newScan.getId())) {
-                    if (!overrideExceptions) {
-                        throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "Session already contains a scan with the same UID, but a different number (" + matchByUid.getId() + ").", new Exception());
-                    }
+            if (matchByUid != null && matchById == null) {
+                // No existing scan has the new scan's ID, but one holds the same series under another ID: for example
+                // "10-CT1" when the series was first archived with another series that has the same number, and "10"
+                // now that it is sent on its own.
+                if (allowSessionMerge && StringUtils.isNotBlank(newScan.getUid())) {
+                    // call() renames the new scan to the existing scan's ID, so that the two merge.
+                    needsScanIdCorrection = true;
+                } else if (!overrideExceptions) {
+                    // Two scans with no UID are not known to be the same series, so they are never merged this way.
+                    throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "Session already contains a scan with the same UID, but a different number (" + matchByUid.getId() + ").", new Exception());
                 }
             }
         }

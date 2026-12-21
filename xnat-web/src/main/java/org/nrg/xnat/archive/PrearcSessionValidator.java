@@ -103,7 +103,12 @@ public final class PrearcSessionValidator extends PrearcSessionArchiver  {
 				XnatImagescandataI match2=MergeUtils.getMatchingScanByUID(newScan, existing.getScans_scan());//match by UID
 				if(match2!=null){
 					if(match==null || !StringUtils.equals(match.getId(),newScan.getId())){
-						conflict(18,"Session already contains a scan (" + match2.getId() +") with the same UID, but a different number.");
+						if(StringUtils.isNotBlank(newScan.getUid())){
+							conflict(18,"Session already contains a scan (" + match2.getId() +") with the same UID, but a different number. - New scan will be merged into it during archive.");
+						}else{
+							//scans with no UID are not merged by UID: see ScanIdValidator
+							conflict(18,"Session already contains a scan (" + match2.getId() +") with the same UID, but a different number.");
+						}
 					}
 				}
 			}

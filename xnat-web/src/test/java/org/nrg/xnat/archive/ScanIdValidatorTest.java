@@ -87,6 +87,100 @@ public class ScanIdValidatorTest {
         when(prearcSession.getSessionDir()).thenReturn(prearchive);
     }
 
+    // A series sent again on its own: its UID matches an existing scan, but no existing scan has its ID.
+
+    @Test
+    public void aSeriesSentAloneIsRenamedOntoTheSuffixedScanThatHoldsIt() throws Exception {
+        archived("10-CT1", A);
+        archived("10-CT2", B);
+        final XnatImagescandataI scan = uploaded("10", A);
+
+        final ScanIdValidator validator = validator(true, false);
+
+        assertThat(validator.needsScanIdCorrection()).isTrue();
+        assertThat(validator.call()).isTrue();
+        assertHolds(scan, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml");
+    }
+
+    @Test
+    public void aSeriesSentAloneIsRenamedTheSameWayWhenAnotherSeriesHoldsTheBareNumber() throws Exception {
+        archived("10", C);
+        archived("10-CT1", A);
+        archived("10-CT2", B);
+        final XnatImagescandataI scan = uploaded("10", A);
+
+        final ScanIdValidator validator = validator(true, false);
+
+        assertThat(validator.call()).isTrue();
+        assertHolds(scan, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml");
+    }
+
+    @Test
+    public void seriesSentTogetherAreMatchedToAScanHeldUnderTheBareNumber() throws Exception {
+        archived("10", A);
+        final XnatImagescandataI scanA = uploaded("10-CT1", A);
+        final XnatImagescandataI scanB = uploaded("10-CT2", B);
+
+        final ScanIdValidator validator = validator(true, false);
+
+        assertThat(validator.call()).isTrue();
+        assertHolds(scanA, "10", A, DICOM, "SCANS/10/DICOM/scan_10_catalog.xml");
+        assertHolds(scanB, "10-CT2", B, DICOM, "SCANS/10-CT2/DICOM/scan_10-CT2_catalog.xml");
+    }
+
+    @Test
+    public void withOverrideTheSeriesIsRenamedOntoItsExistingScanInsteadOfAddedAsADuplicate() throws Exception {
+        archived("10-CT1", A);
+        archived("10-CT2", B);
+        final XnatImagescandataI scan = uploaded("10", A);
+
+        final ScanIdValidator validator = validator(true, true);
+
+        assertThat(validator.needsScanIdCorrection()).isTrue();
+        assertThat(validator.call()).isTrue();
+        assertHolds(scan, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml");
+    }
+
+    @Test
+    public void aUidMatchUnderAnotherIdIsRefusedWhenMergingIsNotAllowed() throws Exception {
+        archived("10-CT1", A);
+        archived("10-CT2", B);
+        uploaded("10", A);
+
+        final ClientException refused = catchThrowableOfType(() -> validator(false, false), ClientException.class);
+
+        assertThat(refused).isNotNull();
+        assertThat(refused.getStatus()).isEqualTo(Status.CLIENT_ERROR_CONFLICT);
+        assertThat(refused).hasMessageContaining("same UID, but a different number (10-CT1)");
+    }
+
+    @Test
+    public void aScanWithNoUidIsNotTakenForAnExistingScanWithNoUid() throws Exception {
+        archived("3", null);
+        uploaded("5", null);
+
+        final ClientException refused = catchThrowableOfType(() -> validator(true, false), ClientException.class);
+
+        assertThat(refused).isNotNull();
+        assertThat(refused.getStatus()).isEqualTo(Status.CLIENT_ERROR_CONFLICT);
+        assertThat(validator(true, true).needsScanIdCorrection()).isFalse();
+    }
+
+    @Test
+    public void aScanThatMatchesByIdAndUidNeedsNoCorrection() throws Exception {
+        archived("10-CT1", A);
+        archived("10-CT2", B);
+        final XnatImagescandataI scan = uploaded("10-CT1", A);
+        final Map<String, String> before = prearchiveFiles();
+
+        final ScanIdValidator validator = validator(true, false);
+
+        assertThat(validator.needsScanIdCorrection()).isFalse();
+        assertThat(validator.call()).isFalse();
+        assertThat(scan.getId()).isEqualTo("10-CT1");
+        assertThat(prearchiveFiles()).isEqualTo(before);
+    }
+
     // A scan with more than one resource keeps a catalog for each.
 
     @Test
@@ -205,7 +299,9 @@ public class ScanIdValidatorTest {
         uploaded("10-CT3", B);
         final Map<String, String> before = prearchiveFiles();
 
+        // With override this reached the renames before this check existed; without it, it does now.
         refusedRename(validator(true, true));
+        refusedRename(validator(true, false));
 
         assertThat(prearchiveFiles()).isEqualTo(before);
     }

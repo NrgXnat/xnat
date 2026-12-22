@@ -24,8 +24,10 @@ import org.nrg.xft.event.EventUtils;
 import org.nrg.xft.security.UserI;
 import org.nrg.xnat.helpers.SessionMergingConfigMapper;
 import org.nrg.xnat.helpers.merge.MergePrearcToArchiveSession;
+import org.nrg.xnat.helpers.merge.MergeSessionsA;
 import org.nrg.xnat.helpers.merge.MergeSessionsA.SaveHandlerI;
 import org.nrg.xnat.helpers.merge.MergeUtils;
+import org.nrg.xnat.helpers.merge.SessionOverwriteCheck;
 import org.nrg.xnat.helpers.prearchive.PrearcSession;
 import org.xml.sax.SAXException;
 
@@ -36,6 +38,11 @@ import java.util.List;
 import java.util.Map;
 
 public final class PrearcSessionValidator extends PrearcSessionArchiver  {
+	/**
+	 * The code of the notice that the archive would replace files the existing session already has.
+	 */
+	private static final int MATCHING_FILES = 14;
+
 	@SuppressWarnings("unused")
 	protected PrearcSessionValidator(final XnatImagesessiondata src, final PrearcSession prearcSession, final UserI user, final String project, final Map<String,Object> params) {
 		super(null, src,prearcSession,user,project,params,false,true,false,false);
@@ -90,6 +97,7 @@ public final class PrearcSessionValidator extends PrearcSessionArchiver  {
 				}
 			}
 
+			boolean mergeByUidReplacesFiles=false;
 			for(final XnatImagescandataI newScan : src.getScans_scan()){
 				XnatImagescandataI match=MergeUtils.getMatchingScanById(newScan.getId(), existing.getScans_scan());//match by ID
 				if(match!=null){
@@ -107,7 +115,17 @@ public final class PrearcSessionValidator extends PrearcSessionArchiver  {
 						final String mergeNote=StringUtils.isNotBlank(newScan.getUid()) ? " - New scan will be merged into it during archive." : "";
 						conflict(18,"Session already contains a scan (" + match2.getId() +") with the same UID, but a different number." + mergeNote);
 					}
+
+					//the archive renames a new scan onto the existing scan that has its UID and merges the two, so its files are compared with that scan's here.
+					//the check for matching files in validate() compares scans that have the same ID, before any rename.
+					if(!mergeByUidReplacesFiles && StringUtils.isNotBlank(newScan.getUid()) && !StringUtils.equals(match2.getId(),newScan.getId())){
+						mergeByUidReplacesFiles=new SessionOverwriteCheck(src, existing, src.getPrearchivepath(), existing.getPrearchivepath(), user, EventUtils.TEST_EVENT(user)).overwrites(newScan, match2);
+					}
 				}
+			}
+
+			if(mergeByUidReplacesFiles){
+				conflict(MATCHING_FILES,MergeSessionsA.CAT_ENTRY_MATCH);
 			}
 		}
 	}
@@ -209,7 +227,10 @@ public final class PrearcSessionValidator extends PrearcSessionArchiver  {
 		try {
 			merger.checkForConflict();
 		} catch (ClientException e) {
-			conflict(14, e.getMessage());
+			//checkForConflicts() has already reported this for a scan that is merged into an existing scan with another ID
+			if (notices.stream().noneMatch(notice -> notice.getCode() == MATCHING_FILES)) {
+				conflict(MATCHING_FILES, e.getMessage());
+			}
 		} catch (ServerException e) {
 			fail(15, e.getMessage());
 		}

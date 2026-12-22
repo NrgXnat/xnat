@@ -224,3 +224,40 @@ unzip -p build/libs/<plugin>.jar '*.class' | LC_ALL=C grep -a -c 'org/dcm4che2/'
 
   dcm4che 2 is not on Maven Central, so your repository list needs `https://maven.dcm4che.org`. The `org.dcm4che2` and `org.dcm4che3` packages don't overlap, so a bundled copy doesn't conflict with XNAT's dcm4che 5. Bundle only what you compile against: `dcm4che-imageio` and `dcm4che-imageio-rle` register ImageIO readers for the `DICOM` and `rle` format names that dcm4che 5 also registers, and XNAT code that asks ImageIO for a DICOM reader takes the first one it is offered.
 
+---
+
+## 9. pixelmed Is No Longer Provided (1.11.0+)
+
+XNAT 1.10 shipped pixelmed only for plugins built against it. XNAT itself no longer uses it: DicomEdit 6.10.0 dropped its pixelmed-based pixel editing. From 1.11.0 the `org.nrg:parent` BOM no longer manages these coordinates, and the WAR no longer includes them:
+
+| Group | Artifacts |
+|-------|-----------|
+| `com.dclunie` | `pixelmed` (`nrg-20200327`), `pixelmed-codec` (`20200328`), `pixelmed-imageio` (`20200328`) |
+
+**Symptoms:**
+
+- Build: `Could not find com.dclunie:pixelmed:.` for a dependency declared without a version (see section 6).
+- Runtime: a plugin built for 1.10 that uses `com.pixelmed` classes without bundling them fails with `NoClassDefFoundError: com/pixelmed/...` on 1.11. The plugin may still load, so the failure can surface only when that code path first runs.
+- ImageIO: `pixelmed-imageio` registered a JPEG Lossless reader under the format name `jpeg-lossless` (file suffixes `ljpeg` and `jpl`). On 1.11 nothing registers that name, so `ImageIO.getImageReadersByFormatName("jpeg-lossless")` returns no readers.
+
+**Find it.** As in section 8, check your built jar as well as your sources and build file.
+
+```bash
+grep -rn -E 'com\.pixelmed|"jpeg-lossless"' src
+grep -n "com\.dclunie" build.gradle
+# Non-zero means something in the jar references pixelmed
+unzip -p build/libs/<plugin>.jar '*.class' | LC_ALL=C grep -a -c 'com/pixelmed/'
+```
+
+**Fix**, depending on what you find:
+
+- **Declared but unused:** delete the dependency.
+- **Used by your code:** move to dcm4che 5, which XNAT provides. pixelmed's `AttributeList` corresponds to `org.dcm4che3.data.Attributes`, read with `org.dcm4che3.io.DicomInputStream`. To decode pixel data, ask ImageIO for a `DICOM` format reader, as XNAT does; compressed transfer syntaxes need the OpenCV native library (see [Installing the OpenCV native library](installing-opencv-native.md)).
+- **Can't migrate yet:** bundle pixelmed in your plugin jar with an explicit version, through whichever configuration your build bundles:
+
+  ```groovy
+  implementAndInclude("com.dclunie:pixelmed:nrg-20200327") { transitive = false }
+  ```
+
+  These jars are in NRG's repository, `https://nrgxnat.jfrog.io/nrgxnat/libs-release`, not Maven Central. `pixelmed` doesn't contain the `com.pixelmed.codec.jpeg` classes that its redaction code (`ImageEditUtilities`) uses; if you need them, add `com.dclunie:pixelmed-codec:20200328`. If you only need the `jpeg-lossless` ImageIO reader, bundle `com.dclunie:pixelmed-imageio:20200328` alone: it already contains the same codec classes. No dcm4che 5 reader uses that format name, so a bundled copy doesn't compete with XNAT's.
+

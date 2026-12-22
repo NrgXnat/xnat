@@ -845,7 +845,7 @@ public class DBAction {
         }
     }
 
-    private static boolean hasNewFieldsImpl(final XFTItem oldI, final XFTItem newI, final boolean allowItemOverwrite) throws XFTInitException, ElementNotFoundException, InvalidValueException {
+    static boolean hasNewFieldsImpl(final XFTItem oldI, final XFTItem newI, final boolean allowItemOverwrite) throws XFTInitException, ElementNotFoundException, InvalidValueException {
         Hashtable   newHash      = newI.getProps();
         Hashtable   oldHashClone = (Hashtable) oldI.getProps().clone();
         Enumeration enumer       = newHash.keys();
@@ -864,7 +864,7 @@ public class DBAction {
                             type = gwf.getXMLType().getLocalType();
                         }
 
-                        if (IsNewValue(type, oldValue, newValue)) {
+                        if (IsNewValue(type, oldValue, newValue) || clearsStoredNullText(type, oldValue, newValue)) {
                             return true;
                         }
                     } else {
@@ -2253,7 +2253,7 @@ public class DBAction {
             if (type.equalsIgnoreCase("")) {
                 return valueOfUntypedColumn(object);
             } else if (type.equalsIgnoreCase("LONGVARCHAR")) {
-                return "'" + XftStringUtils.CleanForSQLValue(object.toString()) + "'";
+                return valueOfLongTextColumn(object);
             } else if (type.equalsIgnoreCase("jsonb")) {
                 return "E'" + XftStringUtils.CleanForSQLValue(object.toString()) + "'";
             }  else {
@@ -2275,6 +2275,40 @@ public class DBAction {
                 return object.toString();
             }
         }
+    }
+
+    /**
+     * Whether NULL submitted for a long-text column that holds text counts as a change even though both format alike.
+     * Long-text columns used to store a submitted NULL as the text "NULL", and that text now formats as NULL too, so
+     * without this an emptied field that still holds that text would be seen as unchanged and never cleared. Only
+     * called when the column holds a value: a column that is already NULL takes the other branch.
+     *
+     * @param type     The field's XML type.
+     * @param oldValue The stored value, as {@link #ValueParser(Object, GenericWrapperField, boolean)} formats it.
+     * @param newValue The submitted value, formatted the same way.
+     *
+     * @return Whether the column must be written.
+     */
+    private static boolean clearsStoredNullText(final String type, final String oldValue, final String newValue) {
+        return StringUtils.equalsIgnoreCase(type, "LONGVARCHAR") && NULL.equals(oldValue) && NULL.equals(newValue);
+    }
+
+    /**
+     * Formats a value for a long-text (LONGVARCHAR) column. Text goes in between quotes, with its own quotes doubled.
+     * The value NULL clears the column, as it does for string, number and date columns: forms send it for an optional
+     * field left blank, or emptied on edit, and it must not be stored as the text "NULL". Text that only contains NULL
+     * is kept.
+     *
+     * @param object The value; null clears the column.
+     *
+     * @return The value as it is written into SQL.
+     */
+    static String valueOfLongTextColumn(final Object object) {
+        if (object == null) {
+            return NULL;
+        }
+        final String text = object.toString();
+        return text.equalsIgnoreCase(NULL) ? NULL : "'" + XftStringUtils.CleanForSQLValue(text) + "'";
     }
 
     /**

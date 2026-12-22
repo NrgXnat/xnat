@@ -21,6 +21,42 @@ export class XnatApi {
     return { 'Authorization': `Basic ${encoded}` };
   }
 
+  async prepareOrdinaryUser(username: string, password: string): Promise<void> {
+    const headers = this.authHeader();
+    const email = `${username}@example.org`;
+    const profile = await this.request.get(`${this.baseUrl}/xapi/users/profile/${username}`, { headers });
+    if (profile.status() !== 404) {
+      expect(profile.status()).toBe(200);
+      // Never reset credentials on an unrelated account or an active test run.
+      expect(await profile.json()).toMatchObject({ username, email, firstName: 'CSV', lastName: 'Export', enabled: false });
+      const roles = await this.request.get(`${this.baseUrl}/xapi/users/${username}/roles`, { headers });
+      expect(roles.status()).toBe(200);
+      expect(await roles.json()).toEqual([]);
+      const update = await this.request.put(`${this.baseUrl}/xapi/users/${username}`, {
+        headers, data: { password, enabled: true, verified: true },
+      });
+      expect(update.status()).toBe(200);
+      return;
+    }
+
+    const response = await this.request.post(`${this.baseUrl}/xapi/users`, {
+      headers,
+      data: {
+        username, password, firstName: 'CSV', lastName: 'Export',
+        email, enabled: true, verified: true,
+        authorization: { type: 'default', authUser: username, authMethod: 'localdb', authMethodId: 'localdb' },
+      },
+    });
+    expect(response.status()).toBe(201);
+  }
+
+  async disableUser(username: string): Promise<void> {
+    const response = await this.request.put(`${this.baseUrl}/xapi/users/${encodeURIComponent(username)}/enabled/false`, {
+      headers: this.authHeader(),
+    });
+    expect(response.ok()).toBe(true);
+  }
+
   // --- Site Config ---
 
   async getSiteConfig(property: string): Promise<string> {

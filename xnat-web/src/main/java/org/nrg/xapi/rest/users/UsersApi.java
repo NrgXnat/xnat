@@ -63,7 +63,9 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Nullable;
+import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
+import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
@@ -103,6 +105,28 @@ public class UsersApi extends AbstractXapiRestController {
         _userChangeRequestService = userChangeRequestService;
         _manager                  = manager;
         _service                  = service;
+    }
+
+    @ApiOperation(value = "Download user profiles as CSV.",
+                  notes = "Site admins can export enabled users or include disabled users. The file is for spreadsheet review. " +
+                          "Potential formulas are prefixed with an apostrophe, so the file is unsuitable for re-import.")
+    @ApiResponses({@ApiResponse(code = 200, message = "A UTF-8 CSV file of user profiles."),
+                   @ApiResponse(code = 401, message = "Authentication required."),
+                   @ApiResponse(code = 403, message = "Site administrator access required."),
+                   @ApiResponse(code = 500, message = "An unexpected error occurred.")})
+    @XapiRequestMapping(value = "export/csv", produces = "text/csv", method = GET, restrictTo = AccessLevel.Admin)
+    public void exportUsers(@ApiParam(value = "Include disabled accounts.", defaultValue = "false")
+                            @RequestParam(value = "includeDisabled", defaultValue = "false") final boolean includeDisabled,
+                            final HttpServletResponse response) throws IOException {
+        final String username = getSessionUser().getUsername();
+        final List<User> users = User.getAllUsers(_jdbcTemplate);
+        final Map<String, Collection<String>> roles = getRoleHolder().getRolesAndUsers();
+
+        response.setContentType("text/csv;charset=UTF-8");
+        response.setHeader("Content-Disposition", getAttachmentDisposition("users.csv"));
+        response.setHeader("Cache-Control", "no-store");
+        final int count = UserCsv.write(response.getWriter(), users, roles, includeDisabled);
+        log.info("User {} exported {} user profiles as CSV (includeDisabled={})", username, count, includeDisabled);
     }
 
     @ApiOperation(value = "Get list of users.",

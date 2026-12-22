@@ -26,6 +26,10 @@
             <div id="user-admin-page">
                 <header id="content-header">
                     <h2 class="pull-left">Manage Users</h2>
+                    <form class="pull-right" method="get" action="<c:url value='/xapi/users/export/csv'/>">
+                        <label><input type="checkbox" name="includeDisabled" value="true"> Include disabled users</label>
+                        <button type="submit" class="btn btn-sm">Export CSV</button>
+                    </form>
                     <div class="clearfix"></div>
                 </header>
 

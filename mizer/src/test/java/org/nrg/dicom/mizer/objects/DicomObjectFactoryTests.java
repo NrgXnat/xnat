@@ -450,6 +450,32 @@ public class DicomObjectFactoryTests {
     }
 
     @Test
+    public void getAgeNamesAnUnknownUnitOnce() {
+        final IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> withAge("030X").getAge(AS_VM1.tag));
+        assertEquals("Unknown age format in tag (0010,1010): '030X'", thrown.getMessage());
+    }
+
+    @Test
+    public void getAgeKeepsTheCauseOfANumberItCannotParse() {
+        final IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> withAge("03AY").getAge(AS_VM1.tag));
+        assertTrue(thrown.getMessage(), thrown.getMessage().startsWith("Error parsing age in tag (0010,1010) with value '03AY': "));
+        assertTrue(thrown.getCause() instanceof NumberFormatException);
+    }
+
+    @Test
+    public void getAgeKeepsTheCauseOfAValueThatIsTooShort() {
+        final IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> withAge("3Y").getAge(AS_VM1.tag));
+        assertTrue(thrown.getMessage(), thrown.getMessage().startsWith("Error parsing age in tag (0010,1010) with value '3Y': "));
+        assertTrue(thrown.getCause() instanceof IndexOutOfBoundsException);
+    }
+
+    private static DicomObjectI withAge(final String age) {
+        final DicomObjectI dobj = DicomObjectFactory.newInstance();
+        dobj.putString(new int[]{AS_VM1.tag}, age);
+        return dobj;
+    }
+
+    @Test
     // TODO changed
     public void resolvePrivateTag() {
         DicomObjectI dobj = DicomObjectFactory.newInstance();

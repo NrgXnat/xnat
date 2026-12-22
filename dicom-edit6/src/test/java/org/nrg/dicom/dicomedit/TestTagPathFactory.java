@@ -14,6 +14,8 @@ import org.nrg.dicom.mizer.exceptions.MizerException;
 import org.nrg.dicom.mizer.tags.TagPath;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
@@ -100,6 +102,30 @@ public class TestTagPathFactory {
         assertEquals( Integer.parseInt("00321024", 16), ia[0]);
         assertEquals( 100, ia[1]);
         assertEquals( Integer.parseInt("00081032", 16), ia[2]);
+    }
+
+    @Test
+    public void testDE6InvalidTagIsQuotedWithTheParsersReason() {
+        final Exception thrown = assertThrows(Exception.class, () -> TagPathFactory.createDE6Instance("notATag"));
+
+        final String message = thrown.getMessage();
+        assertTrue(message, message.startsWith("Failed creating DE6 Tagpath from 'notATag': Failed to parse"));
+        assertTrue(message, message.contains("expecting"));
+    }
+
+    @Test
+    public void testDE6LongInvalidTagIsQuotedInFull() {
+        final StringBuilder input = new StringBuilder();
+        for (int i = 0; i < 150; i++) {
+            input.append('X');
+        }
+        input.append("END_OF_INPUT");
+
+        final Exception thrown = assertThrows(Exception.class, () -> TagPathFactory.createDE6Instance(input.toString()));
+
+        final String message = thrown.getMessage();
+        assertTrue(message, message.startsWith("Failed creating DE6 Tagpath from '" + input + "': Failed to parse"));
+        assertTrue(message, message.contains("expecting"));
     }
 
     @Test

@@ -25,6 +25,7 @@ import java.io.FileNotFoundException;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -86,8 +87,9 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
      *
      * @return Returns <pre>true</pre> if any scan IDs were modified, <pre>false</pre> otherwise.
      *
-     * @throws ClientException When a scan would have to be renamed to an ID that another scan in the prearchive
-     *                         session still has. Nothing has been renamed when this is thrown.
+     * @throws ClientException When a rename would put a scan on top of another scan in the prearchive session, or
+     *                         onto an existing scan whose catalog is not in a scans folder. Nothing has been renamed
+     *                         when this is thrown.
      * @throws ServerException When an error occurs during scan ID correction.
      */
     @Override
@@ -153,12 +155,11 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
                 continue;
             }
 
-            if (!hasUid) {
-                final XnatImagescandataI sameId = MergeUtils.getMatchingScanById(newScan.getId(), existing.getScans_scan());
-                if (sameId != null && (StringUtils.equals(sameId.getUid(), newScan.getUid()) || StringUtils.isEmpty(sameId.getUid()))) {
-                    //validate() lets this scan merge into the existing scan with its ID, which has no UID either
-                    continue;
-                }
+            final XnatImagescandataI sameId = MergeUtils.getMatchingScanById(newScan.getId(), existing.getScans_scan());
+            if (sameId != null && (StringUtils.equals(sameId.getUid(), newScan.getUid()) || StringUtils.isEmpty(sameId.getUid()))) {
+                //validate() lets this scan merge into the existing scan with its ID, which has no UID, so it stays
+                //there whatever else in the session is renamed
+                continue;
             }
 
             String  scanId    = newScan.getId();
@@ -191,8 +192,7 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
     }
 
     /**
-     * Refuses a set of renames in which one scan would be moved to an ID that another scan in the prearchive session
-     * still has.
+     * Refuses a set of renames in which one scan would be put on top of another scan in the prearchive session.
      *
      * <p>The renames are applied one after another, and each moves a scan's files and catalogs to where its new ID
      * keeps them. If another scan is still there, its catalog is replaced and its files are left in no catalog, and
@@ -200,18 +200,27 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
      * moved away from, or that an earlier scan in the list was given. A rename to an ID that an earlier rename has
      * already freed is fine.</p>
      *
-     * <p>The check goes by scan ID, not by path. A session build keeps each scan of the prearchive session in the
-     * folder named for its ID. A scan that is merging into an existing scan goes where that scan keeps its catalog,
-     * which is the folder named for the existing scan's ID in an archive that XNAT laid out.</p>
+     * <p>Each rename is checked by scan ID and by folder. The two differ for a scan that is merging into an existing
+     * scan, which goes where that scan keeps its catalogs: the folder named for the existing scan's ID in an archive
+     * that XNAT laid out, but any scans folder in one that it didn't, such as the one named for the ID the existing
+     * scan had before it was edited. Another scan in the prearchive session can be in that folder under an ID that no
+     * rename touches.</p>
      *
      * @param renames The renames in the order they are applied.
      *
-     * @throws ClientException When a rename would collide with another scan. Nothing has been renamed.
+     * @throws ClientException When a rename would collide with another scan, or has no folder to go to. Nothing has
+     *                         been renamed.
      */
     private void checkForCollisions(final List<ScanRename> renames) throws ClientException {
-        final Map<String, XnatImagescandataI> scansById = new HashMap<>();
+        final Map<String, XnatImagescandataI> scansById     = new HashMap<>();
+        final Map<Path, XnatImagescandataI>   scansByFolder = new HashMap<>();
         for (final XnatImagescandataI scan : source.getScans_scan()) {
             scansById.put(scan.getId(), scan);
+            for (final XnatAbstractresourceI resource : scan.getFile()) {
+                if (resource instanceof XnatResourcecatalog cat) {
+                    scansByFolder.put(getFolder(cat.getUri()), scan);
+                }
+            }
         }
 
         for (final ScanRename rename : renames) {
@@ -220,9 +229,33 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
             if (holder != null && holder != scan) {
                 throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "Scan " + scan.getId() + " would be renamed to " + rename.newId() + " to fit the existing session, but another scan in the prearchive session has that ID.", new Exception());
             }
+
+            final List<Path> folders = new ArrayList<>();
+            for (final XnatAbstractresourceI resource : scan.getFile()) {
+                if (resource instanceof XnatResourcecatalog cat) {
+                    final Path               folder   = getFolder(getDestCatalogPath(cat, scan.getId(), rename.newId(), rename.existingScan()));
+                    final XnatImagescandataI occupant = scansByFolder.get(folder);
+                    if (occupant != null && occupant != scan) {
+                        throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "Scan " + scan.getId() + " would be renamed to " + rename.newId() + " to fit the existing session, but its files would go into the folder of another scan in the prearchive session (" + occupant.getId() + ").", new Exception());
+                    }
+                    folders.add(folder);
+                }
+            }
+
             scansById.remove(scan.getId());
             scansById.put(rename.newId(), scan);
+            scansByFolder.values().removeIf(moved -> moved == scan);
+            folders.forEach(folder -> scansByFolder.put(folder, scan));
         }
+    }
+
+    /**
+     * @param catalogPath A catalog's path, relative to the prearchive session folder.
+     *
+     * @return The folder the catalog is in, which is also where its files are.
+     */
+    private static Path getFolder(final String catalogPath) {
+        return Paths.get(catalogPath).normalize().getParent();
     }
 
     /**
@@ -281,9 +314,11 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
      * @param existingScan The scan in the existing session that the new scan is merging into, or null when the new scan
      *                     is not merging into an existing scan.
      *
+     * @throws ClientException When the scan has no folder to go to. {@link #checkForCollisions(List)} has already
+     *                         refused such a rename by the time a scan is moved.
      * @throws ServerException When an error occurs moving the specified scan.
      */
-    private void moveScan(final XnatImagescandataI srcScan, final String destScanId, final String srcScanId, @Nullable final XnatImagescandataI existingScan) throws ServerException {
+    private void moveScan(final XnatImagescandataI srcScan, final String destScanId, final String srcScanId, @Nullable final XnatImagescandataI existingScan) throws ClientException, ServerException {
         for (final XnatAbstractresourceI resource : srcScan.getFile()) {
             final XnatResourcecatalog cat                = (XnatResourcecatalog) resource;
             final String              srcScanCatalogPath = cat.getUri();
@@ -302,7 +337,7 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
             }
 
             // Each resource has its own catalog, so each gets its own destination.
-            final String destScanCatalogPath   = getDestCatalogPath(cat, destScanId, existingScan);
+            final String destScanCatalogPath   = getDestCatalogPath(cat, srcScanId, destScanId, existingScan);
             final File   destCatalogFile       = new File(source.getPrearchivepath(), destScanCatalogPath);
             final String originalScanFolder    = new File(source.getPrearchivepath(), srcScanCatalogPath).getParent();
             final File   destinationScanFolder = destCatalogFile.getParentFile();
@@ -353,25 +388,33 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
      * <p>A scan that is merging into an existing scan uses the catalog path of that scan's resource with the same
      * label, so that the two resources end up in one folder with one catalog. Anything else gets the standard
      * layout for the new scan ID: a scan that is not merging into an existing scan, a resource the existing scan
-     * doesn't have, and an existing resource that isn't a catalog under a scans folder.</p>
+     * doesn't have, and an existing resource that isn't a catalog.</p>
+     *
+     * <p>An existing catalog that isn't under a scans folder is refused. Its path can't be turned into one inside the
+     * prearchive session, and with the standard layout the merge would write one catalog for both resources in the
+     * new folder and leave the existing files where they are, in no catalog.</p>
      *
      * @param cat          The resource in the prearchive session.
+     * @param srcScanId    The scan's ID before the move.
      * @param destScanId   The new scan ID.
      * @param existingScan The scan in the existing session that the new scan is merging into, or null.
      *
      * @return The catalog's path, relative to the prearchive session folder.
+     *
+     * @throws ClientException When the existing scan keeps the resource's catalog outside a scans folder.
      */
-    private static String getDestCatalogPath(final XnatResourcecatalog cat, final String destScanId, @Nullable final XnatImagescandataI existingScan) {
+    private static String getDestCatalogPath(final XnatResourcecatalog cat, final String srcScanId, final String destScanId, @Nullable final XnatImagescandataI existingScan) throws ClientException {
+        final String label = cat.getLabel();
         if (existingScan != null && MergeUtils.getMatchingResource(cat, existingScan.getFile()) instanceof XnatResourcecatalogI existingCat) {
             final String archivedPath = existingCat.getUri();
             final int    scansIndex   = StringUtils.lastIndexOf(archivedPath, SCANS_DIR);
-            if (scansIndex >= 0) {
-                return archivedPath.substring(scansIndex);
+            if (scansIndex < 0) {
+                throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "Scan " + srcScanId + " is the same series as existing scan " + existingScan.getId() + ", but that scan's " + label + " catalog is not in a " + SCANS_DIR + " folder, so the two can't be merged.", new Exception());
             }
+            return archivedPath.substring(scansIndex);
         }
 
-        final String label = cat.getLabel();
-        final String name  = RESOURCE_LABEL_DICOM.equals(label) ? "scan_" + destScanId + "_catalog.xml" : "scan_" + destScanId + "_" + label + "_catalog.xml";
+        final String name = RESOURCE_LABEL_DICOM.equals(label) ? "scan_" + destScanId + "_catalog.xml" : "scan_" + destScanId + "_" + label + "_catalog.xml";
         return Paths.get(SCANS_DIR, destScanId, label, name).toString();
     }
 

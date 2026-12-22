@@ -29,10 +29,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -74,9 +77,13 @@ public class ScanIdValidatorTest {
         existing = mock(XnatImagesessiondata.class);
         doReturn(existingScans).when(existing).getScans_scan();
 
-        // The validator rewrites the prearchive session XML after each rename; the item here writes nothing.
+        // The validator rewrites the prearchive session XML after each rename; the item here writes the scans' IDs.
         final XFTItem item = mock(XFTItem.class);
         when(item.clone()).thenReturn(item);
+        doAnswer(invocation -> {
+            invocation.<Writer>getArgument(0).write(sessionXml());
+            return null;
+        }).when(item).toXML(any(Writer.class), anyBoolean());
         incoming = mock(XnatImagesessiondata.class);
         doReturn(incomingScans).when(incoming).getScans_scan();
         when(incoming.getPrearchivepath()).thenReturn(prearchive.getAbsolutePath());
@@ -201,6 +208,20 @@ public class ScanIdValidatorTest {
     }
 
     @Test
+    public void aScanWithAUidStaysOnAnExistingScanWithItsIdAndNoUidWhenAnotherScanIsRenamed() throws Exception {
+        // Sent alone, scan 10 needs no correction and merges into the existing scan 10. It does the same here.
+        archived("10", null);
+        archived("11-CT1", A);
+        final XnatImagescandataI scan10 = uploaded("10", B);
+        final XnatImagescandataI scan11 = uploaded("11", A);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(scan10, "10", B, DICOM, "SCANS/10/DICOM/scan_10_catalog.xml");
+        assertHolds(scan11, "11-CT1", A, DICOM, "SCANS/11-CT1/DICOM/scan_11-CT1_catalog.xml");
+    }
+
+    @Test
     public void aScanThatMatchesByIdAndUidNeedsNoCorrection() throws Exception {
         archived("10-CT1", A);
         archived("10-CT2", B);
@@ -290,14 +311,24 @@ public class ScanIdValidatorTest {
     }
 
     @Test
-    public void aUidMatchWithACatalogOutsideAScansFolderUsesTheStandardLayout() throws Exception {
-        archived("10", C);
+    public void aUidMatchWithACatalogOutsideAScansFolderIsRefused() throws Exception {
+        // In the standard layout the merge would write one catalog for both scans there and leave the existing files
+        // in no catalog.
         archived("10-CT1", A, catalog(DICOM, "/data/elsewhere/series-a/catalog.xml"));
-        final XnatImagescandataI scan = uploaded("10", A);
+        archived("11", B);
+        final XnatImagescandataI scanA = uploaded("10", A);
+        final XnatImagescandataI scanC = uploaded("11", C);
+        final Map<String, String> before = prearchiveFiles();
 
-        assertThat(validator(true, false).call()).isTrue();
+        final ClientException refused = catchThrowableOfType(validator(true, false)::call, ClientException.class);
 
-        assertHolds(scan, "10-CT1", A, DICOM, "SCANS/10-CT1/DICOM/scan_10-CT1_catalog.xml");
+        assertThat(refused).isNotNull();
+        assertThat(refused.getStatus()).isEqualTo(Status.CLIENT_ERROR_CONFLICT);
+        assertThat(refused).hasMessageContaining("existing scan 10-CT1").hasMessageContaining("DICOM catalog is not in a SCANS folder");
+        // Scan 11 is first in the list of renames, and is not renamed either.
+        assertThat(scanA.getId()).isEqualTo("10");
+        assertThat(scanC.getId()).isEqualTo("11");
+        assertThat(prearchiveFiles()).isEqualTo(before);
     }
 
     // A rename onto an ID that another incoming scan still has would replace that scan's catalog.
@@ -370,6 +401,34 @@ public class ScanIdValidatorTest {
     }
 
     @Test
+    public void aRenameIntoTheFolderOfAnotherIncomingScanIsRefused() throws Exception {
+        // Existing scan 20 keeps its files in the folder named for another ID, as a scan whose ID was edited does.
+        archived("20", A, catalog(DICOM, archive + "/SCANS/10/DICOM/scan_10_catalog.xml"));
+        final XnatImagescandataI scanB = uploaded("10", B);
+        final XnatImagescandataI scanA = uploaded("11", A);
+        final Map<String, String> before = prearchiveFiles();
+
+        final ClientException refused = refusedRename(validator(true, false));
+
+        assertThat(refused).hasMessageContaining("Scan 11 would be renamed to 20").hasMessageContaining("(10)");
+        assertThat(scanB.getId()).isEqualTo("10");
+        assertThat(scanA.getId()).isEqualTo("11");
+        assertThat(prearchiveFiles()).isEqualTo(before);
+    }
+
+    @Test
+    public void aRenameIntoAFolderNamedForAnotherIdIsAppliedWhenNoIncomingScanIsThere() throws Exception {
+        archived("20", A, catalog(DICOM, archive + "/SCANS/10/DICOM/scan_10_catalog.xml"));
+        final XnatImagescandataI scanA = uploaded("11", A);
+        final XnatImagescandataI scanB = uploaded("12", B);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(scanA, "20", A, DICOM, "SCANS/10/DICOM/scan_10_catalog.xml");
+        assertHolds(scanB, "12", B, DICOM, "SCANS/12/DICOM/scan_12_catalog.xml");
+    }
+
+    @Test
     public void renamesThatFreeEachIdBeforeItIsTakenAreApplied() throws Exception {
         archived("10", A);
         archived("10-CT1", B);
@@ -410,7 +469,8 @@ public class ScanIdValidatorTest {
 
     /**
      * Adds a scan to the prearchive session and writes its files: two files and a catalog for each resource, laid
-     * out as a session build leaves them. The files are named for the series and resource they belong to.
+     * out as a session build leaves them, and the session XML. The files are named for the series and resource they
+     * belong to.
      */
     private XnatImagescandataI uploaded(final String id, final String uid, final String... labels) throws IOException {
         final List<XnatAbstractresourceI> resources = new ArrayList<>();
@@ -435,6 +495,7 @@ public class ScanIdValidatorTest {
 
         final XnatImagescandataI scan = scan(id, uid, resources);
         incomingScans.add(scan);
+        Files.writeString(sessionXmlFile().toPath(), sessionXml());
         return scan;
     }
 
@@ -495,11 +556,26 @@ public class ScanIdValidatorTest {
     }
 
     /**
-     * Every file in the prearchive session with its content, to show that nothing was moved or rewritten.
+     * The prearchive session's XML, which is beside the session folder.
+     */
+    private File sessionXmlFile() {
+        return new File(prearchive.getPath() + ".xml");
+    }
+
+    /**
+     * What the mocked session writes for its XML: the IDs its scans have at the time.
+     */
+    private String sessionXml() {
+        return incomingScans.stream().map(XnatImagescandataI::getId).collect(Collectors.joining(",", "scans:", ""));
+    }
+
+    /**
+     * Every file of the prearchive session with its content, to show that nothing was moved or rewritten: the files
+     * in the session folder, and the session XML beside it.
      */
     private Map<String, String> prearchiveFiles() throws IOException {
         final Map<String, String> files = new TreeMap<>();
-        final Path                root  = prearchive.toPath();
+        final Path                root  = prearchive.getParentFile().toPath();
         try (final Stream<Path> paths = Files.walk(root)) {
             for (final Path path : paths.filter(Files::isRegularFile).toList()) {
                 files.put(root.relativize(path).toString(), Files.readString(path));

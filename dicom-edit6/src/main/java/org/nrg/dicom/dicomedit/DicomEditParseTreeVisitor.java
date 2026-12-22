@@ -146,7 +146,11 @@ public class DicomEditParseTreeVisitor extends DE6ParserBaseVisitor<Value> {
         // The applicator reuses this visitor for every object, so forget the last object's statement.
         this.currentStatement = null;
         clearBatchedDeletes();
+        // ANTLR's generated statement() builds a fresh list by scanning all children on every
+        // call, so it is read once; and getText() stays behind an isDebugEnabled() check, since
+        // it is evaluated as an argument either way.
         final List<DE6Parser.StatementContext> statements = ctx.statement();
+        final boolean debug = logger.isDebugEnabled();
         int i = 0;
         while (i < statements.size()) {
             final List<TagPath> deletions = new ArrayList<>();
@@ -158,8 +162,12 @@ public class DicomEditParseTreeVisitor extends DE6ParserBaseVisitor<Value> {
                 i++;
             }
             if (deletions.isEmpty()) {
-                logger.debug("visit statement " + i + ": " + statements.get(i).getText());
-                this.visit(statements.get(i++));
+                final DE6Parser.StatementContext statement = statements.get(i);
+                if (debug) {
+                    logger.debug("visit statement {}: {}", i, statement.getText());
+                }
+                this.visit(statement);
+                i++;
             } else {
                 logger.debug("Encountered {} consecutive deletions", deletions.size());
                 // Left set if the pass throws, so the error can be reported against the run.

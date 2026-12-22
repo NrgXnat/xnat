@@ -59,6 +59,28 @@ public class MizerException extends Exception {
     }
 
     /**
+     * Walk the cause chain and return the deepest {@link Throwable#getMessage()} that is non-null
+     * and non-empty; falls back to {@link #describeMessage(Throwable)} on the original.
+     *
+     * <p>Useful at user-facing boundaries that want to surface "what actually went wrong"
+     * even when the top-level message is generic.
+     *
+     * <p>The walk ends at the first throwable it has already seen, since {@link Throwable#initCause}
+     * allows a chain that leads back into itself.
+     */
+    public static String rootCauseMessage(final Throwable t) {
+        Throwable deepest = t;
+        final Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable current = t; current != null && seen.add(current); current = current.getCause()) {
+            final String m = current.getMessage();
+            if (m != null && !m.isEmpty()) {
+                deepest = current;
+            }
+        }
+        return describeMessage(deepest);
+    }
+
+    /**
      * Render the cause chain as a multi-line string of {@code "\ncaused by: <message>"} entries.
      * Skips any cause whose message is already a substring of {@code alreadyShown} or of a previously
      * emitted line, so the result does not duplicate information already visible at the top of the

@@ -149,6 +149,22 @@ public class EnumeratedMetadataStoreTest {
         tempDir = temp;
     }
 
+    /**
+     * A header file beside the DICOM is not cached: it would otherwise enter the store with no Study Instance UID
+     * and turn into a study of its own.
+     */
+    @Test
+    public void doesNotCacheANonDicomHeaderBesideTheDicom() throws IOException, SQLException, ConversionFailureException {
+        final File header = DataSetAttrsTest.writeHeaderFile(tempDir, "image.4dfp.hdr", 348);
+        try (final DicomMetadataStore store = EnumeratedMetadataStore.createHSQLDBBacked(TAGS, FileURIOpener.getInstance())) {
+            store.add(Arrays.asList(resources.getFirst(), toURI(header)));
+
+            assertEquals(1, store.getSize());
+            assertFalse(store.getResources().contains(toURI(header)));
+            assertFalse(store.getUniqueValues(STUDY_INSTANCE_UID).contains(null));
+        }
+    }
+
     @After
     public void tearDown() {
         final Delete delete = new Delete();

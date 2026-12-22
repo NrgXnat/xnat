@@ -1,6 +1,8 @@
 package org.nrg.xnat.archive;
 
+import org.junit.AfterClass;
 import org.junit.Before;
+import org.junit.BeforeClass;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -13,10 +15,13 @@ import org.nrg.xdat.model.XnatAbstractresourceI;
 import org.nrg.xdat.model.XnatImagescandataI;
 import org.nrg.xdat.om.XnatImagesessiondata;
 import org.nrg.xdat.om.XnatResourcecatalog;
+import org.nrg.xdat.preferences.SiteConfigPreferences;
 import org.nrg.xft.XFTItem;
 import org.nrg.xnat.helpers.prearchive.PrearcSession;
 import org.nrg.xnat.utils.CatalogUtils;
+import org.nrg.xnat.utils.ThreadAndProcessFileLock;
 import org.restlet.data.Status;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.File;
 import java.io.IOException;
@@ -60,6 +65,8 @@ public class ScanIdValidatorTest {
     @Rule
     public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
+    private static Object savedPreferences;
+
     private final List<XnatImagescandataI> existingScans = new ArrayList<>();
     private final List<XnatImagescandataI> incomingScans = new ArrayList<>();
 
@@ -68,6 +75,24 @@ public class ScanIdValidatorTest {
     private XnatImagesessiondata existing;
     private XnatImagesessiondata incoming;
     private PrearcSession        prearcSession;
+
+    /**
+     * Reading a catalog takes a file lock, and the lock keeps its files under the site's cache path. It asks the site
+     * preferences for that path once and keeps them. Left to ask, it would go to whatever application context an
+     * earlier test in the same JVM left behind, which may be closed by now.
+     */
+    @BeforeClass
+    public static void useATemporaryCachePath() {
+        savedPreferences = ReflectionTestUtils.getField(ThreadAndProcessFileLock.class, "PREFERENCES");
+        final SiteConfigPreferences preferences = mock(SiteConfigPreferences.class);
+        when(preferences.getCachePath()).thenReturn(System.getProperty("java.io.tmpdir"));
+        ReflectionTestUtils.setField(ThreadAndProcessFileLock.class, "PREFERENCES", preferences);
+    }
+
+    @AfterClass
+    public static void restoreTheCachePath() {
+        ReflectionTestUtils.setField(ThreadAndProcessFileLock.class, "PREFERENCES", savedPreferences);
+    }
 
     @Before
     public void setUp() throws Exception {

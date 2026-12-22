@@ -56,7 +56,8 @@ npx playwright test --debug
 ### Users CSV export
 
 Run `npx playwright test users-csv-export.spec.ts` on a test instance with local authentication.
-The suite uses the existing admin configuration to create a verified, role-free
-`users-csv-export-<random>` account with a random password. It disables that account
-after the run because the API has no user deletion operation. No ordinary-user
-credentials are required. Account creation may trigger a welcome email.
+The suite uses the existing admin configuration to create or re-enable the role-free
+`users-csv-export-ordinary` fixture with a fresh random password. It disables the
+account for the export check and again at teardown because the API cannot delete
+users. The fixture must be disabled between runs. Run one copy at a time per site.
+No ordinary-user credentials are required. Enabling the account may trigger a welcome email.

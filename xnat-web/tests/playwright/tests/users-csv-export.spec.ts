@@ -7,22 +7,22 @@ import { XnatApi } from '../helpers/xnat-api';
 
 const endpoint = '/xapi/users/export/csv';
 const usersPage = '/app/template/Page.vm?view=admin/users';
-const username = 'users-csv-export-' + randomBytes(6).toString('hex');
+const username = 'users-csv-export-ordinary';
 const password = 'Aa1!' + randomBytes(12).toString('hex');
 let context: APIRequestContext;
 let admin: XnatApi;
-let created = false;
+let prepared = false;
 
 test.beforeAll(async ({ playwright }) => {
   context = await playwright.request.newContext({ ignoreHTTPSErrors: true });
   admin = new XnatApi(context);
-  await admin.createOrdinaryUser(username, password);
-  created = true;
+  await admin.prepareOrdinaryUser(username, password);
+  prepared = true;
 });
 
 test.afterAll(async () => {
   try {
-    if (created) await admin.disableUser(username);
+    if (prepared) await admin.disableUser(username);
   } finally {
     await context?.dispose();
   }
@@ -39,19 +39,19 @@ test('ordinary user cannot export through the API or Users page', async ({ page 
 });
 
 test('signed-out requests require login', async ({ request }) => {
-  const response = await request.get(endpoint, { maxRedirects: 0 });
-  expect([401, 302, 303, 307, 308]).toContain(response.status());
-  expect(response.headers()['content-disposition']).toBeUndefined();
+  for (const suffix of ['', '?includeDisabled=true']) {
+    const response = await request.get(endpoint + suffix, { maxRedirects: 0 });
+    expect(response.status()).toBe(401);
+    expect(response.headers()['content-disposition']).toBeUndefined();
+  }
 });
 
 test('admin downloads enabled users by default and can include disabled users', async ({ page }) => {
+  await admin.disableUser(username);
   await login(page);
   await page.goto(usersPage);
   const checkbox = page.getByLabel('Include disabled users');
   await expect(checkbox).not.toBeChecked();
-  const profiles = await page.request.get('/xapi/users/profiles');
-  expect(profiles.ok()).toBe(true);
-  const users: { enabled: boolean }[] = await profiles.json();
   for (const includeDisabled of [false, true]) {
     await checkbox.setChecked(includeDisabled);
     const [download] = await Promise.all([
@@ -59,8 +59,19 @@ test('admin downloads enabled users by default and can include disabled users', 
       page.getByRole('button', { name: 'Export CSV' }).click(),
     ]);
     expect(download.suggestedFilename()).toBe('users.csv');
-    const rows: { username: string, enabled: string }[] = parse(await readFile(await download.path()), { columns: true });
-    expect(rows.some(row => row.username === username && row.enabled === 'true')).toBe(true);
-    expect(rows.filter(row => row.enabled === 'false').length).toBe(includeDisabled ? users.filter(user => !user.enabled).length : 0);
+    const path = await download.path();
+    expect(path).not.toBeNull();
+    const rows: { username: string, enabled: string }[] = parse(await readFile(path!), { bom: true, columns: true });
+    expect(Object.keys(rows[0])).toEqual([
+      'username', 'firstName', 'lastName', 'email', 'enabled', 'verified', 'roles', 'lastSuccessfulLogin', 'lastModified',
+    ]);
+    expect(rows.some(row => row.username === (process.env.XNAT_ADMIN_USER || 'admin') && row.enabled === 'true')).toBe(true);
+    const fixture = rows.find(row => row.username === username);
+    if (includeDisabled) {
+      expect(fixture?.enabled).toBe('false');
+    } else {
+      expect(fixture).toBeUndefined();
+      expect(rows.every(row => row.enabled === 'true')).toBe(true);
+    }
   }
 });

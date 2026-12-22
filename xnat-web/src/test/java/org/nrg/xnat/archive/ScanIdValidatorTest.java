@@ -356,6 +356,36 @@ public class ScanIdValidatorTest {
         assertThat(prearchiveFiles()).isEqualTo(before);
     }
 
+    // A scan that is renamed because its ID is taken gets an ID that no other incoming scan has.
+
+    @Test
+    public void twoNewSeriesSentTogetherGetIdsThatNoOtherIncomingScanHas() throws Exception {
+        archived("10", A);
+        archived("10-CT1", B);
+        final XnatImagescandataI scanC = uploaded("10-CT1", C);
+        final XnatImagescandataI scanD = uploaded("10-CT2", D);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        // 10-CT2 is the first ID that no existing scan has, but scan D has it and keeps it.
+        assertHolds(scanC, "10-CT3", C, DICOM, "SCANS/10-CT3/DICOM/scan_10-CT3_catalog.xml");
+        assertHolds(scanD, "10-CT2", D, DICOM, "SCANS/10-CT2/DICOM/scan_10-CT2_catalog.xml");
+    }
+
+    @Test
+    public void aNewIdIsNotOneThatALaterRenameFrees() throws Exception {
+        // Scan 11-CT1 is renamed to 20, but only after scan 11 has been given its new ID.
+        archived("11", A);
+        archived("20", B);
+        final XnatImagescandataI scanC = uploaded("11", C);
+        final XnatImagescandataI scanB = uploaded("11-CT1", B);
+
+        assertThat(validator(true, false).call()).isTrue();
+
+        assertHolds(scanC, "11-CT2", C, DICOM, "SCANS/11-CT2/DICOM/scan_11-CT2_catalog.xml");
+        assertHolds(scanB, "20", B, DICOM, "SCANS/20/DICOM/scan_20_catalog.xml");
+    }
+
     // A rename onto an ID that another incoming scan still has would replace that scan's catalog.
 
     @Test
@@ -372,22 +402,6 @@ public class ScanIdValidatorTest {
         assertThat(refused).hasMessageContaining("10-CT1").hasMessageContaining("10-CT2");
         assertThat(scanB.getId()).isEqualTo("10-CT1");
         assertThat(scanC.getId()).isEqualTo("10-CT2");
-        assertThat(prearchiveFiles()).isEqualTo(before);
-    }
-
-    @Test
-    public void twoNewSeriesAreRefusedWhenTheNewIdOfOneIsStillTheIdOfTheOther() throws Exception {
-        archived("10", A);
-        archived("10-CT1", B);
-        final XnatImagescandataI scanC = uploaded("10-CT1", C);
-        final XnatImagescandataI scanD = uploaded("10-CT2", D);
-        final Map<String, String> before = prearchiveFiles();
-
-        final ClientException refused = refusedRename(validator(true, false));
-
-        assertThat(refused).hasMessageContaining("10-CT1").hasMessageContaining("10-CT2");
-        assertThat(scanC.getId()).isEqualTo("10-CT1");
-        assertThat(scanD.getId()).isEqualTo("10-CT2");
         assertThat(prearchiveFiles()).isEqualTo(before);
     }
 

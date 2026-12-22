@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.stream.Collectors;
 
@@ -131,6 +132,10 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
         final List<ScanRename> uidMatches = new ArrayList<>();
 
         final List<String> usedIds = existing.getScans_scan().stream().map(XnatImagescandataI::getId).collect(Collectors.toList());
+        //the IDs the scans in the prearchive session have now. A scan that needs a new ID isn't given one of these,
+        //not even one that a later rename frees: the renames are applied one after another, and a rename onto an ID
+        //that another scan still has is refused (see checkForCollisions)
+        final Set<String> incomingIds = source.getScans_scan().stream().map(XnatImagescandataI::getId).collect(Collectors.toSet());
 
         for (final XnatImagescandataI newScan : source.getScans_scan()) {
             //build modality code via parsing of the xsi:type.  modality code matches first 2 characters after the : for xnat types.  Otherwise, leave it empty.
@@ -172,7 +177,8 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
             }
 
             // Make sure there aren't any matches by ID. If there aren't needsMove stays false. And it identifies a good scan ID to use in the process.
-            while (usedIds.contains(scanId)) {
+            // The scan keeps its own ID when that is free. Once it needs a new one, the IDs of the other scans in the prearchive session are skipped too.
+            while (usedIds.contains(scanId) || (needsMove && incomingIds.contains(scanId))) {
                 scanId    = scanStub != null
                             ? scanStub + "-" + modalityCode + count++
                             : newScan.getId() + "-" + modalityCode + count++;
@@ -199,6 +205,10 @@ public class ScanIdValidator extends StatusProducer implements Callable<Boolean>
      * nothing later notices. That happens when a scan is given an ID that a later scan in the list has not yet been
      * moved away from, or that an earlier scan in the list was given. A rename to an ID that an earlier rename has
      * already freed is fine.</p>
+     *
+     * <p>Only a scan that is merging into an existing scan can collide by ID, because its new ID is that scan's. A
+     * scan that is renamed because its ID is taken gets an ID that no other scan in the prearchive session has (see
+     * {@link #planRenames()}).</p>
      *
      * <p>Each rename is checked by scan ID and by folder. The two differ for a scan that is merging into an existing
      * scan, which goes where that scan keeps its catalogs: the folder named for the existing scan's ID in an archive

@@ -239,7 +239,12 @@ public class MergePrearcToArchiveSession extends MergeSessionsA<XnatImagesession
         try (final ScanIdValidator scanIdValidator = new ScanIdValidator(control, dest, session, _prearcSession, allowSessionMerge, overwriteFiles)) {
             if (scanIdValidator.needsScanIdCorrection()) {
                 scanIdValidator.call();
-                return populateSession(sessionXml);
+                final XnatImagesessiondata renamed = populateSession(sessionXml);
+                // checkForConflict() looked for files that are already archived before the project's script ran. A
+                // scan that has only now been renamed onto an archived scan, because the script gave it that scan's
+                // UID, was not compared with that scan then.
+                checkForOverwrite(renamed);
+                return renamed;
             } else {
                 return session;
             }

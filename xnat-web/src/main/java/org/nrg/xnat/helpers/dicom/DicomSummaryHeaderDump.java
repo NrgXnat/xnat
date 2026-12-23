@@ -17,6 +17,7 @@ import com.google.common.collect.ListMultimap;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Multimaps;
 import org.apache.commons.lang.StringUtils;
+import org.dcm4che3.data.ElementDictionary;
 import org.dcm4che3.util.TagUtils;
 import org.nrg.dicom.mizer.exceptions.MizerException;
 import org.nrg.dicom.mizer.objects.DicomElementI;
@@ -38,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * The Class DicomSummaryHeaderDump.
@@ -53,6 +55,19 @@ public final class DicomSummaryHeaderDump {
         "value", // Contents of the tag
         "desc"   // Description of the tag
     };
+
+    /**
+     * Where a dcm4che3 keyword splits into words:
+     * <ul>
+     *     <li>between a lower-case letter or a digit and a capital ("PatientID", "Element1Position"), except inside
+     *     "2D" or "3D";</li>
+     *     <li>between a lower-case letter and "2D" or "3D" ("XRay3DFrame" reads "X Ray 3D Frame");</li>
+     *     <li>before the last capital of an acronym that a word follows ("SOPClass"), except a plural acronym such as
+     *     "IDs" ("OtherPatientIDs" reads "Other Patient IDs").</li>
+     * </ul>
+     */
+    private static final Pattern KEYWORD_WORD_BREAK = Pattern.compile(
+            "(?<=[a-z0-9])(?=[A-Z])(?<![23](?=D))|(?<=[a-z])(?=[23]D)|(?<=[A-Z])(?=[A-Z][a-z])(?![A-Z]s(?:[A-Z]|$))");
 
     /** The logger. */
     private final Logger logger = LoggerFactory.getLogger(DicomSummaryHeaderDump.class);
@@ -116,6 +131,19 @@ public final class DicomSummaryHeaderDump {
     }
 
     /**
+     * The tag's name from the standard DICOM dictionary, as words ("File Meta Information Version"),
+     * or the tag itself ("(0019,1050)") when the dictionary does not know it. dcm4che3 only keeps
+     * keywords ("FileMetaInformationVersion"), so the keyword is split before each new word.
+     *
+     * @param tag The DICOM tag.
+     * @return The description shown for the tag.
+     */
+    static String describe(final int tag) {
+        final String keyword = ElementDictionary.keywordOf(tag, null);
+        return StringUtils.isBlank(keyword) ? TagUtils.toString(tag) : KEYWORD_WORD_BREAK.matcher(keyword).replaceAll(" ");
+    }
+
+    /**
      * Convert a tag into a row of the XFTTable.
      *
      * @param dicomElement The current DICOM element
@@ -141,7 +169,7 @@ public final class DicomSummaryHeaderDump {
         }
 
         String vr = dicomElement.getVRAsString();
-        String desc = TagUtils.toString(dicomElement.tag());
+        String desc = describe(dicomElement.tag());
         List<String> l = new ArrayList<String>();
         if (parentTag == null) {
             String[] _s = {tag,"",vr,value,desc};

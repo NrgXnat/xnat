@@ -41,7 +41,14 @@
                 <p>Would you like the Site Admin to receive a copy of reports and searches emailed by users?</p>
                 <br>
                 <div class="radios">
-                    #xdatBooleanRadioYesNo("arc:ArchiveSpecification/emailSpecifications/page_email" $arc.getItem() true $vr)
+                    ## Drawn from the copyAdminOnPageEmails preference, which is what the mail code reads.
+                    #if ($copyAdminOnPageEmails)
+                    <input type="radio" name="arc:ArchiveSpecification/emailSpecifications/page_email" value="1" CHECKED/>&nbsp;yes
+                    <input type="radio" name="arc:ArchiveSpecification/emailSpecifications/page_email" value="0"/>&nbsp;no
+                    #else
+                    <input type="radio" name="arc:ArchiveSpecification/emailSpecifications/page_email" value="1"/>&nbsp;yes
+                    <input type="radio" name="arc:ArchiveSpecification/emailSpecifications/page_email" value="0" CHECKED/>&nbsp;no
+                    #end
                 </div>
             </td>
         </tr>

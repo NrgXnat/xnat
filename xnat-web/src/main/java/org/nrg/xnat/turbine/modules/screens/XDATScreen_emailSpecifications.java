@@ -11,9 +11,11 @@ package org.nrg.xnat.turbine.modules.screens;
 
 import org.apache.turbine.util.RunData;
 import org.apache.velocity.context.Context;
+import org.nrg.xdat.XDAT;
 import org.nrg.xdat.om.ArcArchivespecification;
 import org.nrg.xdat.turbine.modules.screens.AdminScreen;
 import org.nrg.xnat.turbine.utils.ArcSpecManager;
+import org.nrg.xnat.turbine.utils.PageEmailSetting;
 
 public class XDATScreen_emailSpecifications extends AdminScreen {
 
@@ -22,8 +24,11 @@ public class XDATScreen_emailSpecifications extends AdminScreen {
      */
     @Override
     protected void doBuildTemplate(RunData data, Context context) throws Exception {
-        ArcArchivespecification arcSpec = ArcSpecManager.GetInstance();
+        final ArcArchivespecification arcSpec = ArcSpecManager.GetInstance();
         context.put("arc", arcSpec);
+        // Page/Search Emails shows the preference the mail code reads. It goes in the context, not into the cached
+        // archive specification, which every request shares.
+        context.put("copyAdminOnPageEmails", PageEmailSetting.shown(XDAT.getNotificationsPreferences()));
     }
 
 }

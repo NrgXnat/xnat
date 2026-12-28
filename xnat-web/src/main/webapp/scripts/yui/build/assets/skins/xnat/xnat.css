@@ -392,7 +392,7 @@ p#clear { clear: left ; padding-top: 10px ; }
 .yui-skin-sam .yui-panel#rest_deleter .bd { height: 450px !important; } /* Fix project delete dialog */
 
 /* Keep the sharing dialog within the window: scroll the list, and leave the header and the buttons in view */
-.yui-skin-sam .yui-panel#rest_share .bd { max-height: max(200px, calc(100vh - 220px)); overflow-y: auto; }
+.yui-skin-sam .yui-panel#rest_share .bd { max-height: max(100px, calc(100vh - 220px)); overflow-y: auto; }
 
 .yui-skin-sam .yui-panel .hd { padding: 0 10px ; font-size: /* 93% */ 100% ; line-height: 2 ; *line-height: 1.9 ; font-weight: bold ; color: #000 ; background: url(../images/sprite.png) repeat-x 0 -200px ; }
 

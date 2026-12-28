@@ -590,10 +590,7 @@ public class ProjectAccessRequest {
             throw new Exception("The invitation to project " + project.getId() + " could not be stored.");
         }
 
-        String bcc = null;
-        if (ArcSpecManager.GetInstance().getEmailspecifications_projectAccess()) {
-	        bcc = XDAT.getSiteConfigPreferences().getAdminEmail();
-        }
+        String bcc = ProjectAccessEmailSetting.adminCopy();
 
         String from = XDAT.getSiteConfigPreferences().getAdminEmail();
 

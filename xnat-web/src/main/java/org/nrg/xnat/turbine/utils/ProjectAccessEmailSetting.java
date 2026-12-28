@@ -17,9 +17,9 @@ import org.nrg.xdat.om.ArcArchivespecification;
  * of project access requests and approvals. It is saved as
  * {@code arc:ArchiveSpecification/emailSpecifications/project_access}, which defaults to true.
  *
- * The access request ({@code RequestAccess}) and the invitation ({@code ProjectAccessRequest}) already read it. The
- * approval and denial ({@code ProcessAccessRequest}) and the approval sent when a user is added to a project
- * ({@code ManageProjectAccess}, {@code ProjectMemberResource}) copied the administrator regardless; they use this class.
+ * Every project access email uses this class. The access request ({@code RequestAccess}) and the invitation
+ * ({@code ProjectAccessRequest}) already followed the setting. The approval and denial ({@code ProcessAccessRequest}) and the approval sent when a user is added to a project
+ * ({@code ManageProjectAccess}, {@code ProjectMemberResource}) copied the administrator regardless.
  */
 public final class ProjectAccessEmailSetting {
     private ProjectAccessEmailSetting() {

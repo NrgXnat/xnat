@@ -180,7 +180,6 @@ public class ProcessAccessRequest extends SecureAction {
 				String subject = TurbineUtils.GetSystemName() + " Access Request for " + project.getName() + " Approved";
 
 				String[] to = new String[]{other.getEmail()};
-				String from = XDAT.getSiteConfigPreferences().getAdminEmail();
 				String[] cc = ProjectAccessEmailSetting.adminCopies();
 				SendAccessApprovalEmail(body, subject, to, cc, projectOwnerEmails);
 			}

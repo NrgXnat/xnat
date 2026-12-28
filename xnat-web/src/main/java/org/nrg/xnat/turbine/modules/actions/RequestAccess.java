@@ -24,7 +24,7 @@ import org.nrg.xdat.security.user.exceptions.UserNotFoundException;
 import org.nrg.xdat.turbine.modules.actions.SecureAction;
 import org.nrg.xdat.turbine.utils.TurbineUtils;
 import org.nrg.xft.security.UserI;
-import org.nrg.xnat.turbine.utils.ArcSpecManager;
+import org.nrg.xnat.turbine.utils.ProjectAccessEmailSetting;
 import org.nrg.xnat.turbine.utils.ProjectAccessRequest;
 
 import java.io.StringWriter;
@@ -97,10 +97,7 @@ public class RequestAccess extends SecureAction {
 
                 String subject = TurbineUtils.GetSystemName() + " Access Request for " + project.getName();
 
-                String[] bcc = null;
-                if (ArcSpecManager.GetInstance().getEmailspecifications_projectAccess()) {
-                    bcc = new String[]{XDAT.getSiteConfigPreferences().getAdminEmail()};
-                }
+                String[] bcc = ProjectAccessEmailSetting.adminCopies();
 
                 String from = XDAT.getSiteConfigPreferences().getAdminEmail();
 

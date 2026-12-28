@@ -1,3 +1,12 @@
+/*
+ * core: org.nrg.xft.search.SearchCriteriaTemplatizeTest
+ * XNAT http://www.xnat.org
+ * Copyright (c) 2026, Washington University School of Medicine and Howard Hughes Medical Institute
+ * All Rights Reserved
+ *
+ * Released under the Simplified BSD.
+ */
+
 package org.nrg.xft.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,6 +66,42 @@ public class SearchCriteriaTemplatizeTest {
     }
 
     @Test
+    public void testEveryFormOfANullTestIsRendered() throws Exception {
+        for (final String[] form : new String[][]{{"IS", "NOT NULL"}, {"IS NOT", "NULL"}, {" is  not ", " null "}, {"IS NOT NULL", "NULL"}, {"IS", "not  null"}}) {
+            assertThat(render("dependent", "integer", form[0], form[1])).as("%s %s", form[0], form[1]).isEqualTo(" NOT(dependent IS NULL) ");
+        }
+        for (final String[] form : new String[][]{{"IS NULL", null}, {"is", "null"}, {"IS NULL", ""}}) {
+            assertThat(render("dependent", "integer", form[0], form[1])).as("%s %s", form[0], form[1]).isEqualTo(" (dependent IS NULL) ");
+        }
+    }
+
+    @Test
+    public void testANullTestNeverKeepsItsValue() throws Exception {
+        final SQLClause clause = criterion("dependent", "integer", "IS NULL", "1) OR (1=1").templatizeQuery(new SQLClause.ValueTracker());
+
+        assertThat(clause.getSQLClause(queryOrganizer)).isEqualTo(" (dependent IS NULL) ");
+        assertThat(clause.getSQLClause(null)).isEqualTo(" (dependent IS NULL)");
+    }
+
+    @Test
+    public void testANullDateIsNotParsed() throws Exception {
+        final SearchCriteria criterion = criterion("launch_time", "dateTime", " IS ", "NULL");
+        final SQLClause.ValueTracker tracker = new SQLClause.ValueTracker();
+
+        assertThat(criterion.templatizeQuery(tracker).getSQLClause(queryOrganizer)).isEqualTo(" (launch_time IS NULL) ");
+        assertThat(criterion.getValue()).isEqualTo("NULL");
+        assertThat(tracker.getValues()).isEmpty();
+    }
+
+    @Test
+    public void testIsNotWithNotNullIsNotANullTest() throws Exception {
+        final SQLClause.ValueTracker tracker = new SQLClause.ValueTracker();
+        criterion("customwebpage", "string", "IS NOT", "NOT NULL").templatizeQuery(tracker);
+
+        assertThat(tracker.getValues()).hasSize(1);
+    }
+
+    @Test
     public void testEqualsIsStillParameterized() throws Exception {
         final SQLClause.ValueTracker tracker = new SQLClause.ValueTracker();
         final SQLClause clause = criterion("name", "string", "=", "DicomToNifti").templatizeQuery(tracker);
@@ -87,6 +132,13 @@ public class SearchCriteriaTemplatizeTest {
         }
         assertThat(values.toString()).isEqualTo("step1;DicomToNifti;");
         assertThat(tracker.getValues()).hasSize(2);
+    }
+
+    private String render(final String field, final String type, final String comparison, final Object value) throws Exception {
+        final SQLClause.ValueTracker tracker = new SQLClause.ValueTracker();
+        final String sql = criterion(field, type, comparison, value).templatizeQuery(tracker).getSQLClause(queryOrganizer);
+        assertThat(tracker.getValues()).isEmpty();
+        return sql;
     }
 
     private static SearchCriteria criterion(final String field, final String type, final String comparison, final Object value) throws Exception {

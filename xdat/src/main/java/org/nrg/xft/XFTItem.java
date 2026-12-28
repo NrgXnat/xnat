@@ -103,6 +103,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.Date;
 import java.util.Enumeration;
 import java.util.GregorianCalendar;
@@ -2298,7 +2299,7 @@ public class XFTItem extends GenericItemObject implements ItemI,Cloneable, Seria
 	            search.setAllowMultiples(false);
 	            List<List<IdentifierResults>> keys =  search.getIdentifiers();
 
-	            if (keys.size()>1 || keys.size()==0)
+	            if (keys.isEmpty())
 	            {
 		            return new ItemCollection();
 	            }
@@ -2313,7 +2314,9 @@ public class XFTItem extends GenericItemObject implements ItemI,Cloneable, Seria
                 String query = "SELECT " + functionName + "(";
 
                 int count=0;
-    		    for (IdentifierResults ir:keys.getFirst())
+    		    // Several identical rows can match, stored before this search could find them. Use the first of them:
+    		    // treating the item as new would add another.
+    		    for (IdentifierResults ir:lowestKey(keys))
     		    {
     		        if (count++>0){
                         query+=", ";
@@ -2331,6 +2334,28 @@ public class XFTItem extends GenericItemObject implements ItemI,Cloneable, Seria
 	            log.error("", e);
 	            return new ItemCollection();
 	        }
+	}
+
+	/**
+	 * Gets the lowest of the keys, comparing numbers as numbers, so that the same row is chosen every time.
+	 */
+	static List<IdentifierResults> lowestKey(final List<List<IdentifierResults>> keys)
+	{
+	    return Collections.min(keys, (first, second) -> {
+	        for (int i = 0; i < Math.min(first.size(), second.size()); i++)
+	        {
+	            final Object a = first.get(i).value;
+	            final Object b = second.get(i).value;
+	            final int compared = a instanceof Number x && b instanceof Number y
+	                                 ? Long.compare(x.longValue(), y.longValue())
+	                                 : String.valueOf(a).compareTo(String.valueOf(b));
+	            if (compared != 0)
+	            {
+	                return compared;
+	            }
+	        }
+	        return 0;
+	    });
 	}
 
 

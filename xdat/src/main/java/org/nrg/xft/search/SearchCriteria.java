@@ -550,6 +550,15 @@ public class SearchCriteria implements SQLClause {
         copy.overrideFormatting=(true);
         copy.xmlPath=this.xmlPath;
 
+        // "col IS NULL" must stay literal SQL: a parameter after IS ("col IS ?") is a syntax error. Only these fixed
+        // keywords go into it, never the criterion's own value.
+        final String nullTest = getNullTest();
+        if (nullTest != null) {
+            copy.comparison_type = " IS ";
+            copy.value = nullTest;
+            return copy;
+        }
+
         if(StringUtils.equals(getCleanedType(),"dateTime") && value instanceof String string){
             try {
                 value = DateUtils.parseDateTime(string);
@@ -558,32 +567,27 @@ public class SearchCriteria implements SQLClause {
             }
         }
 
-        if (isNullComparison()) {
-            // "col IS NULL" must stay literal SQL: a parameter after IS ("col IS ?") is a syntax error.
-            copy.value = value == null ? "NULL" : value;
-            return copy;
-        }
-
         copy.value=tracker.trackValue(value,DBAction.TypeParser(value,this.getCleanedType(),false));
 
         return copy;
     }
 
     /**
-     * Whether this criterion is an IS NULL / IS NOT NULL test, either as the comparison itself or as
-     * IS / IS NOT with the literal value NULL or NOT NULL (as built by {@link org.nrg.xft.XFTItem} for
-     * null fields). Those are rendered as SQL keywords by {@link #getSQLClause(QueryOrganizerI)} and must
-     * not be turned into prepared statement parameters.
+     * Gets what this criterion tests for if it is an IS NULL / IS NOT NULL test, either as the comparison itself or as
+     * IS / IS NOT with the literal value NULL, or IS with NOT NULL (as built by {@link org.nrg.xft.XFTItem} for null
+     * fields). Those are rendered as SQL keywords by {@link #getSQLClause(QueryOrganizerI)} and must not be turned into
+     * prepared statement parameters.
      *
-     * @return true for null tests.
+     * @return <b>NULL</b> or <b>NOT NULL</b>, or null when this isn't a null test.
      */
-    private boolean isNullComparison() {
-        final String comparison = StringUtils.trimToEmpty(comparison_type);
-        if (StringUtils.equalsAnyIgnoreCase(comparison, "IS NULL", "IS NOT NULL")) {
-            return true;
-        }
-        final String literal = value instanceof String string ? string.trim() : null;
-        return StringUtils.equalsAnyIgnoreCase(comparison, "IS", "IS NOT") && StringUtils.equalsAnyIgnoreCase(literal, "NULL", "NOT NULL");
+    private String getNullTest() {
+        final String literal = value instanceof String string ? SearchSqlValidator.normalizeOperator(string) : "";
+        return switch (SearchSqlValidator.normalizeOperator(comparison_type)) {
+            case "IS NULL" -> "NULL";
+            case "IS NOT NULL" -> "NOT NULL";
+            case "IS" -> literal.equals("NULL") || literal.equals("NOT NULL") ? literal : null;
+            case "IS NOT" -> literal.equals("NULL") ? "NOT NULL" : null;
+            default -> null;
+        };
     }
 }
-

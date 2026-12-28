@@ -594,7 +594,7 @@ public abstract class SecureScreen extends VelocitySecureScreen {
         return false;
     }
 
-    private void attemptToPreventBrowserCachingOfHTML(ServletResponse resp) {
+    static void attemptToPreventBrowserCachingOfHTML(ServletResponse resp) {
         if (resp != null && resp instanceof HttpServletResponse response) {
             response.setHeader("Expires", "Tue, 03 Jul 2001 06:00:00 GMT");
             response.setHeader("Last-Modified", new Date().toString());

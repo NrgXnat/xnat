@@ -451,9 +451,9 @@ function ProjectEditor(_config) {
                         }
                         
                         var params="";		
-                 	   	params+="event_reason="+event_reason;
+                 	   	params+="event_reason="+encodeURIComponent(event_reason || "");
                  	   	params+="&event_type=WEB_FORM";
-                 	   	params+="&event_action=Modified project";
+                 	   	params+="&event_action="+encodeURIComponent("Modified project");
                         if (this.selector.config.imageAssessors && this.selector.config.imageAssessors.length > 0) {
                             var commaSeparatedAssessorList = "";
                             for (var i = 0; i < this.selector.config.imageAssessors.length; i++) {
@@ -501,10 +501,10 @@ function ProjectEditor(_config) {
                                 done();
                                 if (!window.leaving) {
                                     var reason = (o.status == 409)
-                                        ? "The " + subjectName + " label " + subjectLabel + " is already in use in the new " + projectName + "."
-                                        : "ERROR (" + o.status + ")" + (o.statusText ? ": " + o.statusText : "") + ".";
+                                        ? "The " + subjectName + " is already in the new " + projectName + ", or its label " + escapeHtml(subjectLabel) + " is already in use there."
+                                        : "ERROR (" + o.status + ")" + (o.statusText ? ": " + escapeHtml(o.statusText) : "") + ".";
                                     xmodal.message('Share ' + XNAT.app.displayNames.singular.subject,
-                                        "The " + sessionName + " was moved to " + newProject + ", but its " + subjectName +
+                                        "The " + sessionName + " was moved to " + escapeHtml(newProject) + ", but its " + subjectName +
                                         " could not be shared into that " + projectName + ". " + reason +
                                         " You can share the " + subjectName + " manually.");
                                 }

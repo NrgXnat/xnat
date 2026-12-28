@@ -107,6 +107,82 @@ XNAT.app.setTableHeight = function(div_id){
 
 $(window).resize(function(){ XNAT.app.tableSizer(); });
 
+/*
+ * Remembers each listing's sort, page size and page in the browser's history entry, so that going back to a page
+ * shows its listings as the user left them. A refresh, a link or a new search starts with the defaults.
+ * This script can load twice on one page, so only the first load reads the saved state.
+ */
+XNAT.app.listingState = XNAT.app.listingState || (function(){
+    var STATE_KEY = 'xnatListings';
+
+    function read(){
+        var state = window.history.state;
+        var saved = state && typeof state === 'object' ? state[STATE_KEY] : null;
+        return saved && saved.username === window.username && saved.tables ? saved.tables : {};
+    }
+
+    function write(tables){
+        try {
+            var state = window.history.state;
+            var merged = Object.assign({}, state && typeof state === 'object' ? state : {});
+            merged[STATE_KEY] = { username: window.username, tables: tables };
+            window.history.replaceState(merged, '');
+        }
+        catch(e) {
+            // Without saved state the listing only loses its sort on Back.
+            console.warn('Could not save the listing state', e);
+        }
+    }
+
+    function cameBack(){
+        var entries = window.performance && performance.getEntriesByType ? performance.getEntriesByType('navigation') : [];
+        return entries.length > 0 && entries[0].type === 'back_forward';
+    }
+
+    // Listings used to save their state in a new cookie, kept for a year, on every page load. Remove what is left.
+    function removeOldCookies(){
+        var prefix = 'u' + XNAT.sub64.dlxEnc(window.username).encoded;
+        var path = window.location.pathname;
+        document.cookie.split(/;\s*/).forEach(function(cookie){
+            var name = cookie.split('=')[0];
+            if (name.indexOf(prefix) !== 0 || !/^\d{13}$/.test(name.substring(prefix.length))) return;
+            for (var i = 0; i < path.length; i++) {
+                if (path.charAt(i) !== '/') continue;
+                document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=' + path.substring(0, i + 1);
+                if (i > 0) document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=' + path.substring(0, i);
+            }
+        });
+    }
+
+    var restorable = cameBack() ? read() : {};
+    if (!cameBack() && Object.keys(read()).length > 0) write({});
+    try {
+        removeOldCookies();
+    }
+    catch(e) {
+        console.warn('Could not remove old listing cookies', e);
+    }
+
+    return {
+        // The state to restore for a table. It is given out once: later loads of the table start with the defaults.
+        take: function(tableId){
+            var saved = restorable[tableId];
+            delete restorable[tableId];
+            return saved;
+        },
+        save: function(tableId, state){
+            var tables = Object.assign({}, read());
+            tables[tableId] = state;
+            write(tables);
+        },
+        clear: function(tableId){
+            var tables = Object.assign({}, read());
+            delete tables[tableId];
+            write(tables);
+        }
+    };
+})();
+
 function DataTableSearch(_div_table_id, obj, _config, _options){
     this.setDefaultValue = function(key, value){
         if (this.options[key] == undefined) {
@@ -130,13 +206,11 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
             this.options = _options;
         }
 
-        // Use a cookie that is unique to this user and this particular search
-        this.cookie_name = 'u' + XNAT.sub64.dlxEnc(window.username).encoded + Date.now();
-
         this.onInit = new YAHOO.util.CustomEvent("init", this);
         this.onTableInit = new YAHOO.util.CustomEvent("table-init", this);
         this.columnSortEvent = new YAHOO.util.CustomEvent("column-change", this);
         this.paging = true;
+        this.rowsPerPageOptions = [20, 50, 100, 200, 500, 5000];
         this.onReloadRequest = new YAHOO.util.CustomEvent("request-reload", this);
         this.onXMLChange = new YAHOO.util.CustomEvent("xml-change", this);
 
@@ -214,15 +288,25 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
         this.initResults = JSON.parse(o.responseText);
         this.onTableInit.fire();
         this.render();
-        var that = this;
-        this.paginator.subscribe("rowsPerPageChange", function(e){
-            that.set_row_cookie(e.newValue);
-        });
         this.onInit.fire();
     };
 
-    this.set_row_cookie = function(newRowsPerPage){
-        CookieFunctions.set_cookie(this.cookie_name, "limit", newRowsPerPage);
+    // Apply the state saved before the user left the page. Values that do not fit the current results are ignored.
+    // Returns the page to show.
+    this.restoreState = function(){
+        var saved = XNAT.app.listingState.take(this.div_table_id);
+        if (!saved) return 1;
+
+        if (this.rowsPerPageOptions.indexOf(saved.rowsPerPage) > -1) {
+            this.config.rowsPerPage = saved.rowsPerPage;
+        }
+        if (saved.sortBy) {
+            if (!this.getColumnByKey(saved.sortBy) || (saved.sortOrder !== 'ASC' && saved.sortOrder !== 'DESC')) return 1;
+            this.config.sortedBy = { key: saved.sortBy, dir: saved.sortOrder };
+        }
+
+        var lastPage = Math.max(1, Math.ceil(parseInt(this.initResults.ResultSet.totalRecords) / this.config.rowsPerPage));
+        return saved.page >= 1 && saved.page <= lastPage && saved.page % 1 === 0 ? saved.page : 1;
     };
 
 	//this method allows plugins to change the url
@@ -240,40 +324,11 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
     this.render = function(){
         this.searchURI = this.buildSearchUri();
 
-        var historyRequest = YAHOO.util.Cookie.get(this.cookie_name);
-        if (historyRequest != undefined) {
-            this.config.initialRequest = historyRequest;
-
-            this.config.rowsPerPage = this.parseValueFromURI(historyRequest, "limit");
-            if (this.config.rowsPerPage != undefined) {
-                this.config.rowsPerPage = parseInt(this.config.rowsPerPage);
-
-                this.config.offset = this.parseValueFromURI(historyRequest, "offset");
-                if (this.config.offset != undefined) {
-                    this.config.offset = parseInt(this.config.offset);
-                }
-            }
-            if (this.config.rowsPerPage == undefined) {
-                this.config.rowsPerPage = 200;
-            }
+        if (this.config.rowsPerPage == undefined) {
+            this.config.rowsPerPage = 200;
         }
-        else {
-            if (this.config.rowsPerPage == undefined) {
-                this.config.rowsPerPage = 200;
-            }
-            this.config.initialRequest = "format=json&offset=0&limit=" + this.config.rowsPerPage;
-        }
-
-        if (historyRequest != undefined) {
-            var sortBy = this.parseValueFromURI(historyRequest, "sortBy");
-            if (sortBy != undefined) {
-                var sortorder = this.parseValueFromURI(historyRequest, "sortOrder");
-                var configSort = new Object();
-                configSort.key = sortBy;
-                if (sortorder != undefined)configSort.dir = sortorder;
-                this.config.sortedBy = configSort;
-            }
-        }
+        this.config.initialRequest = "format=json&offset=0&limit=" + this.config.rowsPerPage;
+        var firstPage = this.restoreState();
 
         if (this.options.showOptionsDropdown) {
             this.paginator_html = "<table width='100%'><tr><td id='" + this.div_table_id + "_xT_pT1'>{FirstPageLink} {PreviousPageLink} {PageLinks} {NextPageLink} {LastPageLink} {RowsPerPageDropdown} <strong>{CurrentPageReport}</strong></td><td align='right'><div id='" + this.div_table_id + "_sv'></div></td><td align='right' id='" + this.div_table_id + "_xT_pT3'><input type='button' id='" + this.div_table_id + "_reload' value='Reload'/></td><td width='82' align='right'><div id='" + this.div_table_id + "_options' class='yuimenubar yuimenubarnav'><div class='bd'><ul class='first-of-type'><li class='yuimenubaritem first-of-type'><a class='yuimenubaritemlabel' href='#" + this.div_table_id + "ot'>Options</a></li></ul></div></div></td></tr><tr><td style='line-height:11px;font-size:11px' id='" + this.div_table_id + "_flt' colspan='4'></td></tr></table>";
@@ -286,9 +341,9 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
         this.paginator = new YAHOO.widget.Paginator({
             containers: [this.div_table_id + "_p"],
             pageLinks: 5,
-            initialPage: (this.config.initialPage != undefined) ? this.config.initialPage : 1,
+            initialPage: (this.config.initialPage != undefined) ? this.config.initialPage : firstPage,
             rowsPerPage: this.config.rowsPerPage,
-            rowsPerPageOptions: [20, 50, 100, 200, 500, 5000],
+            rowsPerPageOptions: this.rowsPerPageOptions,
             template: this.paginator_html,
             totalRecords: parseInt(this.initResults.ResultSet.totalRecords),
             pageReportTemplate: '{currentPage} of {totalPages} Pgs ({totalRecords} Rows)'
@@ -312,7 +367,7 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
         //   			this.config.renderLoopSize=100;
         //   			document.getElementById(this.div_table_id).style.backgroundColor='white';
         //   		}
-        this.getPage(1);
+        this.getPage(firstPage);
 
         if (document.getElementById(this.div_table_id + "_reload") == undefined) {
             if (this.options.showFilterDisplay) {
@@ -350,11 +405,12 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
                     window.location = serverRoot + "/app/template/Login.vm";
                 }
                 /**
-                 * If the returnes status is 500, one of the sortBy settings in the cookie was incorrect. In this case
-                 * just ignore the cookie and re-run the request.
+                 * If the returned status is 500, the sort may be the cause. In this case forget the saved state and
+                 * re-run the request without the sort.
                  */
                 else if (o.status == 500 && !this.isRetry) {
                     this.isRetry=true;
+                    XNAT.app.listingState.clear(this.div_table_id);
                     var url = that.searchURI + "?format=xList&offset=" + ((page - 1) * that.config.rowsPerPage) + "&limit=" + that.config.rowsPerPage;
 
                     url += '&XNAT_CSRF=' + csrfToken;
@@ -374,6 +430,14 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
             cache: false, // Turn off caching for IE
             scope: this
         };
+
+        var sortedBy = this.config.sortedBy || {};
+        XNAT.app.listingState.save(this.div_table_id, {
+            sortBy: sortedBy.key,
+            sortOrder: sortedBy.dir || 'ASC',
+            rowsPerPage: this.config.rowsPerPage,
+            page: page
+        });
 
         openModalPanel("load_data", "Loading data...");
         //xmodal.loading.open({title:'Loading data...'});
@@ -587,18 +651,6 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
         }
     };
 
-
-    this.parseValueFromURI = function(str, name){
-        var limitIndex = str.indexOf(name + "=");
-        if (limitIndex > -1) {
-            var parsed = str.substring(limitIndex + name.length + 1);
-            if (parsed.indexOf("&") > -1) {
-                parsed = parsed.substring(0, parsed.indexOf("&"));
-            }
-            return parsed;
-        }
-        return undefined;
-    };
 
     this.spreadsheetClick = function(name, eventObj, menuItem){
         this.sendSearch(serverRoot + "/app/action/CSVAction", this.getXML(), document.getElementById(this.div_table_id));
@@ -937,67 +989,6 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
     }
 }
 
-var CookieFunctions = {
-    //Convert an alist like "name=value&some_other_name=some_other_value" to
-    //"{name : value, some_other_name : some_other_value}
-    alistToJSON: function(alist){
-        var alistObject = new Object();
-        if (alist != undefined) {
-            var pairs = alist.split("&");
-            for (var i = 0; i < pairs.length; i++) {
-                if (pairs[i] != undefined) {
-                    var end_of_key = pairs[i].indexOf("=");
-                    if (end_of_key > -1) {
-                        var key = pairs[i].substring(0, end_of_key);
-                        var value = pairs[i].substring(end_of_key + 1);
-                        alistObject[key] = value;
-                    }
-                }
-            }
-            return alistObject;
-        }
-        else {
-            return undefined;
-        }
-    },
-    // Convert a json object back into an alist string.
-    // ex. "{name : value, some_other_name : some_other_value} =>
-    //     "name=value&some_other_name=some_other_value"
-    // Note that there is no support for properly translating
-    // JSON arrays or nested JSON objects.
-    jsonToAlist: function(json){
-        if (json != undefined) {
-            var final_string = "";
-            for (k in json) {
-                final_string = final_string + k + "=" + json[k] + "&";
-            }
-            return final_string;
-        }
-        else {
-            return undefined;
-        }
-    },
-    set_cookie: function(cookie_name, key, value){
-        var cookie = YAHOO.util.Cookie.get(cookie_name);
-        var alist = undefined;
-        if (cookie != undefined) {
-            var alistObject = CookieFunctions.alistToJSON(cookie);
-            alistObject[key] = value;
-            alist = CookieFunctions.jsonToAlist(alistObject);
-        }
-        else {
-            var o = new Object();
-            o[key] = value;
-            alist = CookieFunctions.jsonToAlist(o);
-        }
-        YAHOO.util.Cookie.remove(cookie_name);
-        const expire = new Date();
-        YAHOO.util.Cookie.set(cookie_name, alist, { expires: expire.setDate(expire.getDate() + 365) });
-    }
-};
-
-
-
 var onContextMenuClick = function(p_sType, p_aArgs, o){
     var task = p_aArgs[1];
     if (task) {
@@ -1017,7 +1008,6 @@ var onContextMenuClick = function(p_sType, p_aArgs, o){
                         o.dt.sm.searchDOM.removeField(oColumn.element_name, oColumn.id);
                         o.dt.xml = o.dt.sm.searchDOM.toXML("");
                         o.dt.init({ reload: true });
-                        YAHOO.util.Cookie.set(this.cookie_name);
                     }
                     break;
                 case 4:
@@ -1033,8 +1023,6 @@ var onContextMenuClick = function(p_sType, p_aArgs, o){
 
                     o.dt.paginator.set('recordOffset', 0);
                     o.dt.getPage(1);
-                    CookieFunctions.set_cookie(this.cookie_name,"sortBy", colRow.getAttribute("name"));
-                    CookieFunctions.set_cookie(this.cookie_name,"sortOrder", "ASC");
                     break;
                 case 1:
                     //sort DESC Column
@@ -1043,8 +1031,6 @@ var onContextMenuClick = function(p_sType, p_aArgs, o){
 
                     o.dt.paginator.set('recordOffset', 0);
                     o.dt.getPage(1);
-                    CookieFunctions.set_cookie(this.cookie_name,"sortBy", colRow.getAttribute("name"));
-                    CookieFunctions.set_cookie(this.cookie_name,"sortOrder", "DESC");
                     break;
                 case 3:
                     //Edit Columns

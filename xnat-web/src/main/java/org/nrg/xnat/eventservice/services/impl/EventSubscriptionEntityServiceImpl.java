@@ -348,9 +348,9 @@ public class EventSubscriptionEntityServiceImpl extends AbstractHibernateEntityS
         if(subscriptionId != null) {
             Subscription subscription = getSubscription(subscriptionId);
             deactivate(subscription);
-            // Deactivating stops new deliveries, but a delivery already running can still add a status row. The
-            // cascading delete only removes the rows it loads, so lock the deliveries first: otherwise a row added
-            // in between makes the delete fail on the status table's foreign key.
+            // Deactivating stops later events, but one already being handled can still add a delivery or a status row.
+            // The cascading delete only removes the rows it loads, so lock the subscription and its deliveries first:
+            // otherwise a row added in between makes the delete fail on a foreign key.
             final int locked = getDao().lockDeliveries(subscriptionId);
             log.debug("Locked {} deliveries of subscription {} for deletion", locked, subscriptionId);
             SubscriptionEntity entity = retrieve(subscriptionId);

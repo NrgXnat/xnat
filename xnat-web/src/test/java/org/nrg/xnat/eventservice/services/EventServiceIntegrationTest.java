@@ -1432,31 +1432,48 @@ public class EventServiceIntegrationTest {
         assertThat("Expected the deliveries' status rows to be deleted.", statuses, is(0L));
     }
 
-    /**
-     * A delivery that is still running adds a status row while its subscription is being deleted. The status
-     * insert is held open until the delete is waiting on a lock, then committed. The delete must still succeed
-     * and remove the late status row with the rest.
-     */
+    /** A delivery that is still running adds a status row while its subscription is being deleted. */
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void testDeleteSubscriptionWhileDeliveryAddsStatus() throws Exception {
-        final TransactionTemplate transaction  = new TransactionTemplate(transactionManager);
-        final Subscription        subscription = createSessionSubscription("DeleteDuringDelivery", "ProjectId", null);
-        final Long deliveryId = transaction.execute(status -> {
-            final org.hibernate.Session session = sessionFactory.getCurrentSession();
-            final SubscriptionDeliveryEntity delivery = new SubscriptionDeliveryEntity(session.get(SubscriptionEntity.class, subscription.id()), "SessionEvent : CREATED", mockUser.getLogin(), "ProjectId", null);
-            delivery.addTimedEventStatus(TimedEventStatusEntity.Status.EVENT_TRIGGERED, new Date(), "Event triggered.");
-            session.save(delivery);
-            return delivery.getId();
-        });
+        final Subscription subscription = createSessionSubscription("DeleteDuringDelivery", "ProjectId", null);
+        final Long deliveryId = new TransactionTemplate(transactionManager).execute(status -> saveDelivery(subscription.id()));
 
-        // The running delivery: insert a status row and keep its transaction open until released.
-        final CountDownLatch inserted = new CountDownLatch(1);
-        final CountDownLatch release  = new CountDownLatch(1);
+        deleteSubscriptionDuring(subscription.id(), () -> sessionFactory.getCurrentSession().get(SubscriptionDeliveryEntity.class, deliveryId)
+                                                                        .addTimedEventStatus(TimedEventStatusEntity.Status.ACTION_CALLED, new Date(), "Action called."));
+    }
+
+    /** An event that was being handled when the subscription was deactivated adds a delivery while it is being deleted. */
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void testDeleteSubscriptionWhileDeliveryIsAdded() throws Exception {
+        final Subscription subscription = createSessionSubscription("DeleteDuringNewDelivery", "ProjectId", null);
+
+        deleteSubscriptionDuring(subscription.id(), () -> saveDelivery(subscription.id()));
+    }
+
+    private Long saveDelivery(final long subscriptionId) {
+        final org.hibernate.Session session = sessionFactory.getCurrentSession();
+        final SubscriptionDeliveryEntity delivery = new SubscriptionDeliveryEntity(session.get(SubscriptionEntity.class, subscriptionId), "SessionEvent : CREATED", mockUser.getLogin(), "ProjectId", null);
+        delivery.addTimedEventStatus(TimedEventStatusEntity.Status.EVENT_TRIGGERED, new Date(), "Event triggered.");
+        session.save(delivery);
+        return delivery.getId();
+    }
+
+    /**
+     * Deletes the subscription while another transaction has added rows for it. That transaction is held open until the
+     * delete is waiting for it, then committed. The delete must still succeed and remove the late rows with the rest.
+     */
+    private void deleteSubscriptionDuring(final long subscriptionId, final Runnable addRows) throws Exception {
+        final TransactionTemplate      transaction = new TransactionTemplate(transactionManager);
+        final AtomicReference<Integer> writer      = new AtomicReference<>();
+        final CountDownLatch           inserted    = new CountDownLatch(1);
+        final CountDownLatch           release     = new CountDownLatch(1);
         final CompletableFuture<Void> delivery = CompletableFuture.runAsync(() -> transaction.execute(status -> {
             final org.hibernate.Session session = sessionFactory.getCurrentSession();
-            session.get(SubscriptionDeliveryEntity.class, deliveryId).addTimedEventStatus(TimedEventStatusEntity.Status.ACTION_CALLED, new Date(), "Action called.");
+            addRows.run();
             session.flush();
+            writer.set(((Number) session.createNativeQuery("SELECT pg_backend_pid()").getSingleResult()).intValue());
             inserted.countDown();
             try {
                 release.await(30, TimeUnit.SECONDS);
@@ -1465,29 +1482,31 @@ public class EventServiceIntegrationTest {
             }
             return null;
         }));
-        assertThat("Expected the delivery to insert its status row.", inserted.await(30, TimeUnit.SECONDS), is(true));
 
-        // The delete runs while that row is uncommitted, and waits on the delivery's lock.
         final AtomicReference<Throwable> deleteFailure = new AtomicReference<>();
-        final CompletableFuture<Void> delete = CompletableFuture.runAsync(() -> {
-            try {
-                eventService.deleteSubscription(subscription.id());
-            } catch (Throwable e) {
-                deleteFailure.set(e);
-            }
-        });
-        final JdbcTemplate jdbc = new JdbcTemplate(dataSource);
-        await().atMost(30, TimeUnit.SECONDS).until(() -> delete.isDone() ||
-                jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()", Integer.class) > 0);
-        release.countDown();
+        final CompletableFuture<Void>    delete;
+        try {
+            assertThat("Expected the delivery to insert its rows.", inserted.await(30, TimeUnit.SECONDS), is(true));
+            delete = CompletableFuture.runAsync(() -> {
+                try {
+                    eventService.deleteSubscription(subscriptionId);
+                } catch (Throwable e) {
+                    deleteFailure.set(e);
+                }
+            });
+            // Wait until a connection, the delete's, is blocked by the delivery's own connection.
+            final JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+            await().atMost(30, TimeUnit.SECONDS).until(() -> delete.isDone() ||
+                    jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND ? = ANY(pg_blocking_pids(pid))", Integer.class, writer.get()) > 0);
+        } finally {
+            release.countDown();
+        }
         delivery.get(30, TimeUnit.SECONDS);
         delete.get(30, TimeUnit.SECONDS);
 
         assertThat("Expected the subscription delete to succeed, but it failed with: " + deleteFailure.get(), deleteFailure.get(), nullValue());
-        final Long deliveries = transaction.execute(status -> sessionFactory.getCurrentSession().createQuery("select count(d) from SubscriptionDeliveryEntity d where d.id = :id", Long.class).setParameter("id", deliveryId).getSingleResult());
-        final Long statuses   = transaction.execute(status -> sessionFactory.getCurrentSession().createQuery("select count(t) from TimedEventStatusEntity t where t.subscriptionDeliveryEntity.id = :id", Long.class).setParameter("id", deliveryId).getSingleResult());
-        assertThat("Expected the delivery to be deleted.", deliveries, is(0L));
-        assertThat("Expected every status row, including the late one, to be deleted.", statuses, is(0L));
+        assertThat("Expected every delivery, including a late one, to be deleted.", transaction.execute(status -> sessionFactory.getCurrentSession().createQuery("select count(d) from SubscriptionDeliveryEntity d where d.subscription.id = :id", Long.class).setParameter("id", subscriptionId).getSingleResult()), is(0L));
+        assertThat("Expected every status row, including a late one, to be deleted.", transaction.execute(status -> sessionFactory.getCurrentSession().createQuery("select count(t) from TimedEventStatusEntity t where t.subscriptionDeliveryEntity.subscription.id = :id", Long.class).setParameter("id", subscriptionId).getSingleResult()), is(0L));
     }
 
     @Test

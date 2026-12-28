@@ -32,17 +32,24 @@ public class EventSubscriptionEntityDao extends AbstractHibernateDAO<Subscriptio
     }
 
     /**
-     * Locks the delivery rows of the subscription until the current transaction ends. Run this before deleting the
-     * subscription: the cascade then sees every status row that a delivery still in progress adds, and such a
-     * delivery cannot add another status until the delete has committed.
+     * Locks the subscription and its delivery rows until the current transaction ends. Run this before deleting the
+     * subscription: the cascade then sees every delivery, and every status row, that work still in progress adds. The
+     * subscription is locked first, so that a new delivery either is there already or has to wait. A delivery or status
+     * that waits fails once the delete has committed, because the row it refers to is gone.
      *
      * @param subscriptionId The ID of the subscription whose deliveries should be locked.
      *
      * @return The number of delivery rows locked.
      */
     public int lockDeliveries(final long subscriptionId) {
+        getSession().createQuery("select s from SubscriptionEntity s where s.id = :subscriptionId", SubscriptionEntity.class)
+                    .setParameter("subscriptionId", subscriptionId)
+                    .setLockMode("s", LockMode.PESSIMISTIC_WRITE)
+                    .getResultList();
+        // Always in the same order, so two deletes can't each wait for the other. Fetching the triggering events
+        // here saves a query for each delivery while the locks are held.
         // Select the entities, not just their IDs: Hibernate applies the lock only to entities a query returns.
-        return getSession().createQuery("select d from SubscriptionDeliveryEntity d where d.subscription.id = :subscriptionId", SubscriptionDeliveryEntity.class)
+        return getSession().createQuery("select d from SubscriptionDeliveryEntity d left join fetch d.triggeringEventEntity where d.subscription.id = :subscriptionId order by d.id", SubscriptionDeliveryEntity.class)
                            .setParameter("subscriptionId", subscriptionId)
                            .setLockMode("d", LockMode.PESSIMISTIC_WRITE)
                            .getResultList()

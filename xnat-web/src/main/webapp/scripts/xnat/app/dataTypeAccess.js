@@ -83,8 +83,13 @@ var XNAT = getObject(XNAT);
     }
     //
 
-    // always save the 'modified' value in the browser's localStorage
-    userData.setValue('accessDisplaysModified', modifiedValue);
+    // Save the 'modified' value in the browser's localStorage only when the cached lists match it. When
+    // fresh lists are needed, it is saved by markDisplayStored() once every list has been fetched and
+    // cached: saved earlier, leaving the page before the lists arrive (which cancels their requests)
+    // stores the new value beside the old lists, and later pages keep showing the old lists.
+    if (!getFreshData) {
+        userData.setValue('accessDisplaysModified', modifiedValue);
+    }
 
     // save a list of timestamps with page urls for cache updates
     if (window.jsdebug) {
@@ -153,6 +158,19 @@ var XNAT = getObject(XNAT);
     });
 
     dataTypeAccess.reqCount = 0;
+
+    // display lists fetched and cached on this page
+    var storedDisplays = {};
+
+    function markDisplayStored(type){
+        storedDisplays[type] = true;
+        var allStored = dataTypeAccess.displays.every(function(display){
+            return storedDisplays[display];
+        });
+        if (allStored) {
+            userData.setValue('accessDisplaysModified', modifiedValue);
+        }
+    }
 
     var loadingTimer = (function(){
         if (getFreshData && window.loadDataTypes) {
@@ -255,6 +273,7 @@ var XNAT = getObject(XNAT);
                         [accessDisplaysKey, 'sortedElements'],
                         [accessDisplaysMapKey, 'elementMap']
                     ]);
+                    markDisplayStored(type);
                 },
                 failure: function(){
                     console.warn(arguments);

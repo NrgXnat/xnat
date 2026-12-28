@@ -128,16 +128,19 @@ XNAT.app.pResources={
 		});
 
 	},
-	// Where an entry stores its files: data type, folder and sub-folder, plus the scan types or
-	// assessor level when the form has them. Two entries with the same key are duplicates.
+	// Where an entry stores its files: data type, folder and sub-folder, plus the scan types (in any order) or
+	// assessor level when the form has them. Two entries with the same key are duplicates. Quarantine ignores the
+	// sub-folder.
 	storageKey:function(config){
 		var trim=function(value){ return String(value || "").trim(); };
-		return JSON.stringify([trim(config.type), trim(config.label), trim(config.subdir).split("/").filter(Boolean).join("/"),
-			trim(config.filter), trim(config.level) || "default"]);
+		var isTrue=function(value){ return value===true || value==="true"; };
+		var subdir=isTrue(config.triage) ? "" : trim(config.subdir).split("/").filter(Boolean).join("/");
+		var filter=trim(config.filter).split(",").map(trim).filter(Boolean).sort().join(",");
+		return JSON.stringify([trim(config.type), trim(config.label), subdir, filter, trim(config.level) || "default"]);
 	},
 	// Only this project's settings are checked. Any number of sessions can use the same folder.
 	folderError:function(props){
-		if(/^[0-9]+$/.test(props.label)){
+		if(/^[0-9]+$/.test(String(props.label || "").trim())){
 			return "Folder must contain at least one non-numeric character";
 		}
 		var key=this.storageKey(props);
@@ -197,6 +200,11 @@ XNAT.app.pResources={
 			}
 		});
 		
+		if(props.triage && props.subdir){
+			// The field is hidden when Force Quarantine is on, so don't store what was typed before.
+			props.subdir="";
+		}
+
 		if(valid){
 			var folderError=this.folderError(props);
 			if(folderError){
@@ -206,8 +214,17 @@ XNAT.app.pResources={
 		}
 
 		if(valid){
-			this.save(this.configs.concat([props]));
+			// Read the script now: the form is redrawn once the settings are saved.
 			var scriptToRun = $("#pScriptSelect").find(":selected").text();
+			this.save(this.configs.concat([props]), function(){
+				this.addEventHandler(props, scriptToRun);
+			});
+		}
+	},
+	// Run the script when files are uploaded to the resource. This is done only once its settings are stored, so trying
+	// again after a failed save doesn't add a second handler.
+	addEventHandler:function(props, scriptToRun){
+		if(XNAT.app.pResources.scripts){
 			for (var i=0;i<XNAT.app.pResources.scripts.length;i++) {
 				if (scriptToRun == XNAT.app.pResources.scripts[i]["Script ID"]) {
 					var eventData = { event: ("Uploaded " + props.name),
@@ -310,8 +327,10 @@ XNAT.app.pResources={
 			}
 		}
 	},
-	// The new settings are kept only once they're stored, so a failed save can be tried again.
-	save:function(configs){
+	// The new settings are kept only once they're stored, so a failed save can be tried again. Without an argument the
+	// current settings are stored. onSaved, if given, is called once they are.
+	save:function(configs, onSaved){
+		configs=configs || this.configs;
 		openModalPanel("saveResource","Saving resource configurations.");
 		YAHOO.util.Connect.asyncRequest('PUT',serverRoot+"/data/projects/" + this.id +"/config/resource_config/script?inbody=true&XNAT_CSRF=" + window.csrfToken,
         {	
@@ -322,6 +341,9 @@ XNAT.app.pResources={
         		XNAT.app.pResources.load();
 	                // Trigger automation uploader to reload handlers
 			XNAT.app.abu.loadResourceConfigs(); 
+			if(typeof onSaved==="function"){
+				onSaved.call(this);
+			}
         	},
         	 failure: function(){
         	 	closeModalPanel('saveResource');

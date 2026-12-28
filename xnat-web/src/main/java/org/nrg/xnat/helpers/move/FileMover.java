@@ -14,6 +14,7 @@ import com.google.common.collect.Lists;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.BooleanUtils;
 import org.nrg.action.ActionException;
+import org.nrg.action.ClientException;
 import org.nrg.xdat.XDAT;
 import org.nrg.xdat.services.cache.UserDataCache;
 import org.nrg.xft.event.EventMetaI;
@@ -25,9 +26,11 @@ import org.nrg.xnat.helpers.uri.URIManager;
 import org.nrg.xnat.helpers.uri.UriParserUtils;
 import org.nrg.xnat.helpers.uri.archive.ResourceURII;
 import org.nrg.xnat.services.triage.TriageUtils;
+import org.restlet.data.Status;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.util.List;
 
 @Slf4j
 public class FileMover {
@@ -52,13 +55,18 @@ public class FileMover {
 		final String filePath = org.apache.commons.lang3.StringUtils.equals(dest.getResourceFilePath(), "/") ? null : dest.getResourceFilePath();
 		final String type     = (String) dest.getProps().get(URIManager.TYPE);
 						
-		this.buildResourceModifier(dest,overwrite,type,ci).addFile(
+		// The last addFile() argument is "extract": a moved file is stored as it is, overwrite or not.
+		final List<String> duplicates = this.buildResourceModifier(dest,overwrite,type,ci).addFile(
 				Lists.newArrayList(new StoredFile(srcF,overwrite)),
 				label,
 				type, 
 				filePath,
 				this.buildResourceInfo(ci),
-				overwrite);
+				false);
+		if (!duplicates.isEmpty()) {
+			// Nothing was moved for these: they are still in the cache.
+			throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "The resource already has " + duplicates.size() + " of the files. Move them again with overwrite=true to replace them.");
+		}
 		
 		return Boolean.TRUE;
 	}

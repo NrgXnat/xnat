@@ -162,6 +162,29 @@ public class TriageFileMoverTest {
     }
 
     @Test
+    public void approvingWithOverwriteStoresAFileAsItIs() throws Exception {
+        final ResourceModifierA   modifier = mock(ResourceModifierA.class);
+        final TriageFileMover     mover    = moverAddingWith(modifier);
+        final URIManager.DataURIA src      = UriParserUtils.parseURI("/services/triage/projects/PROJECT/resources/1700000000000/files/scan.dcm");
+
+        mover.move(null, 1, true, ArrayListMultimap.create(), src, destination("DICOM", "/"), null);
+
+        // The last argument is "extract": overwrite must not turn it on.
+        verify(modifier).addFile(anyList(), eq("DICOM"), isNull(), isNull(), isNull(), eq(false));
+    }
+
+    @Test
+    public void approvingAFolderWithOverwriteStoresItsFilesAsTheyAre() throws Exception {
+        final ResourceModifierA   modifier = mock(ResourceModifierA.class);
+        final TriageFileMover     mover    = moverAddingWith(modifier);
+        final URIManager.DataURIA src      = UriParserUtils.parseURI("/services/triage/projects/PROJECT/resources/1700000000000/files");
+
+        mover.move(null, 1, true, ArrayListMultimap.create(), src, destination("DICOM", "/"), null);
+
+        verify(modifier).addFile(anyList(), eq("DICOM"), isNull(), isNull(), isNull(), eq(false));
+    }
+
+    @Test
     public void aBackslashInTheDestinationSeparatesFolders() throws Exception {
         final ResourceModifierA   modifier = mock(ResourceModifierA.class);
         final TriageFileMover     mover    = moverAddingWith(modifier);

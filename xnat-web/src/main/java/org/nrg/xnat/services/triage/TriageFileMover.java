@@ -79,6 +79,7 @@ public class TriageFileMover implements Mover {
 		final String type     = (String) dest.getProps().get(URIManager.TYPE);
 		final String filePath = getDestinationPath(dest, label, type);
 
+		// The last addFile() argument is "extract": approving a quarantined file stores it as it is, overwrite or not.
 		final List<String> duplicates;
 		if (srcF.isDirectory()) {
 			duplicates = buildResourceModifier(user, dest, overwrite, type, ci).addFile(
@@ -87,7 +88,7 @@ public class TriageFileMover implements Mover {
 					type,
 					filePath,
 					this.buildResourceInfo(user, params, ci),
-					overwrite);
+					false);
 			if (duplicates.isEmpty()) {
 				cleanup(srcF);
 			}
@@ -98,7 +99,7 @@ public class TriageFileMover implements Mover {
 					type,
 					filePath,
 					this.buildResourceInfo(user,params,ci),
-					overwrite);
+					false);
 		}
 		XDAT.triggerXftItemEvent(dest.getProject(), XftItemEventI.UPDATE);
 		return duplicates;

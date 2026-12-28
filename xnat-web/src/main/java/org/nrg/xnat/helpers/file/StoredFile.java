@@ -70,6 +70,17 @@ public class StoredFile implements FileWriterWrapperI, Serializable {
 		return stored;
 	}
 
+	/**
+	 * Indicates whether {@link #write(File)} removes the stored file or directory, i.e. whether it moves rather than
+	 * copies. Callers that stage the content somewhere first can use this to copy instead and delete the stored
+	 * content only once it has been committed.
+	 *
+	 * @return true if {@link #write(File)} moves the stored content.
+	 */
+	public boolean consumesSource() {
+		return stored.isDirectory() ? isReference : !isReference;
+	}
+
 	@Override
 	public void delete() {
 		if(stored.exists()) {

@@ -30,6 +30,7 @@ import org.nrg.xft.event.EventUtils;
 import org.nrg.xft.event.XftItemEvent;
 import org.nrg.xft.event.persist.PersistentWorkflowI;
 import org.nrg.xft.event.persist.PersistentWorkflowUtils;
+import org.nrg.xft.exception.ElementNotFoundException;
 import org.nrg.xft.exception.InvalidItemException;
 import org.nrg.xft.exception.InvalidValueException;
 import org.nrg.xft.schema.design.SchemaElementI;
@@ -233,8 +234,21 @@ public class ModifyItem  extends SecureAction {
         this.returnEditItemIdentifier = returnEditItemIdentifier;
     }
 
+    /**
+     * Saves the item. When the save succeeds and the item is a new experiment or subject, a create event is triggered,
+     * as it is for items created through the REST API, so that cached data type counts include the new item.
+     */
     public void save(XFTItem first,RunData data, Context context, EventMetaI c) throws InvalidItemException,Exception{
-        SaveItemHelper.unauthorizedSave(first, XDAT.getUserDetails(), false, allowDataDeletion(), c);
+        // This has to be determined before the save: afterwards the item always has a database version.
+        final boolean isNew = isExperimentOrSubject(first) && first.getCurrentDBVersion() == null;
+        final boolean saved = SaveItemHelper.unauthorizedSave(first, XDAT.getUserDetails(), false, allowDataDeletion(), c);
+        if (saved && isNew) {
+            XDAT.triggerXftItemEvent(first, XftItemEvent.CREATE);
+        }
+    }
+
+    private static boolean isExperimentOrSubject(final XFTItem item) throws ElementNotFoundException {
+        return item.instanceOf("xnat:experimentData") || item.instanceOf("xnat:subjectData");
     }
 
     @SuppressWarnings("serial")

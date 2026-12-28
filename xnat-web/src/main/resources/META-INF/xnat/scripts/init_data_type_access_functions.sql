@@ -988,7 +988,10 @@ BEGIN
     RETURN;
 END
 $_$
-    LANGUAGE plpgsql;
+    LANGUAGE plpgsql
+    -- An entity has one project plus one per share. The default estimate, 1,000 rows, leads the planner of
+    -- data_type_fns_get_entity_permissions to join every field mapping before matching them to these projects.
+    ROWS 1;
 
 CREATE OR REPLACE FUNCTION public.data_type_fns_get_entity_permissions(username VARCHAR(255), entityId VARCHAR(255), projectId VARCHAR(255) DEFAULT NULL)
     RETURNS TABLE (

@@ -5,6 +5,8 @@ import org.nrg.xdat.preferences.SiteConfigPreferences;
 import org.nrg.xnat.utils.InteractiveAgentDetector;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.web.DefaultRedirectStrategy;
+import org.springframework.security.web.header.HeaderWriter;
+import org.springframework.security.web.header.writers.CacheControlHeadersWriter;
 import org.springframework.stereotype.Component;
 
 import javax.servlet.http.HttpServletRequest;
@@ -28,10 +30,14 @@ public class XnatRedirectStrategy extends DefaultRedirectStrategy {
             response.setHeader(WWW_AUTHENTICATE, _realm);
             response.sendError(SC_UNAUTHORIZED);
         } else {
+            // This sends a browser whose session has expired to the login page. As in XnatAuthenticationEntryPoint, the
+            // redirect must not be stored: WebKit would reuse it when the user goes back after logging in.
+            _cacheControl.writeHeaders(request, response);
             super.sendRedirect(request, response, url);
         }
     }
 
     private final String                   _realm;
     private final InteractiveAgentDetector _detector;
+    private final HeaderWriter             _cacheControl = new CacheControlHeadersWriter();
 }

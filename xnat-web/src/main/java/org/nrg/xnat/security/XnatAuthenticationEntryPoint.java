@@ -16,6 +16,8 @@ import org.nrg.xdat.preferences.SiteConfigPreferences;
 import org.nrg.xnat.utils.InteractiveAgentDetector;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
+import org.springframework.security.web.header.HeaderWriter;
+import org.springframework.security.web.header.writers.CacheControlHeadersWriter;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
@@ -36,7 +38,7 @@ public class XnatAuthenticationEntryPoint extends LoginUrlAuthenticationEntryPoi
      * Overrides {@link LoginUrlAuthenticationEntryPoint#commence(HttpServletRequest, HttpServletResponse, AuthenticationException)}
      * to test for data path and user agent. If this request is for a data path by an non-interactive agent, the
      * response status is set to HTTP 302, i.e. unauthorized. Otherwise the base implementation is used, which redirects
-     * the request to the configured login page.
+     * the request to the configured login page. The redirect is marked as not cacheable.
      *
      * @param request       HTTP request object.
      * @param response      HTTP response object.
@@ -67,10 +69,13 @@ public class XnatAuthenticationEntryPoint extends LoginUrlAuthenticationEntryPoi
             response.setHeader(WWW_AUTHENTICATE, _realm);
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
         } else {
+            // Without this, WebKit reuses the stored redirect to the login page when a logged-in user goes back.
+            _cacheControl.writeHeaders(request, response);
             super.commence(request, response, authException);
         }
     }
 
     private final String                   _realm;
     private final InteractiveAgentDetector _detector;
+    private final HeaderWriter             _cacheControl = new CacheControlHeadersWriter();
 }

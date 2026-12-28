@@ -30,6 +30,9 @@ import java.util.Date;
 public class Login extends VelocitySecureScreen {
 	@Override
 	protected void doBuildTemplate(RunData data) throws Exception {
+		// Without this, WebKit shows its stored login page when a logged-in user goes back.
+		SecureScreen.attemptToPreventBrowserCachingOfHTML(data.getResponse());
+
 		final String message = data.getMessage();
 
 		if (!StringUtils.isBlank(message) && (message.startsWith("Password changed") || message.startsWith("Registration successful"))) {

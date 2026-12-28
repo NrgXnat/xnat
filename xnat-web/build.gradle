@@ -367,6 +367,12 @@ war {
     rootSpec.exclude '**/junit-*.jar'
 }
 
+// The replaced Restlet class is for the web application only. In the published jar it would sit beside the Restlet
+// dependency that has the original.
+tasks.named('jar') {
+    exclude 'org/restlet/**'
+}
+
 // --- XDAT code generation (replaces xdat-data-builder plugin) ---
 
 configurations {

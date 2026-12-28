@@ -27,10 +27,13 @@
 
 package org.restlet.util;
 
-// Local override of org.restlet:org.restlet:1.1.10 (sources jar).
-// WEB-INF/classes precedes WEB-INF/lib. The upstream WeakHashMap can loop
-// forever during concurrent requests. Copy each date instead of sharing a cache.
-// Revisit this override when upgrading Restlet.
+// Modified in December 2026 for XNAT. This is org.restlet.util.DateUtils from org.restlet:org.restlet:1.1.10 (sources
+// jar) without its shared cache of dates: the WeakHashMap can loop forever during concurrent requests, so each date is
+// copied instead. Nothing else in the class is changed.
+//
+// It replaces Restlet's own class only because WEB-INF/classes comes before WEB-INF/lib. Don't move it to a module
+// that is packaged as a jar in WEB-INF/lib: which of the two is loaded would then depend on the order of the jars.
+// Remove it when Restlet is upgraded.
 
 import java.text.ParseException;
 import java.util.Arrays;

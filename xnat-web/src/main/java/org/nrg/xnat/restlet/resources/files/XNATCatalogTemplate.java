@@ -180,8 +180,14 @@ public class XNATCatalogTemplate extends XNATTemplate {
         String _projectId;
     }
 
-    private static final String QUERY_FIND_RESOURCE_SECURE_OBJECTS = "WITH " +
-                                                                     "    resources AS ( " +
+    /**
+     * Finds the requested resources by ID, with the object that secures each, and keeps those the user can read.
+     * {@code MATERIALIZED} (PostgreSQL 12 and later) makes the database find the candidate resources first and only
+     * then check permission on them. Without it the planner may inline the CTE and push the permission check into the
+     * scan of {@code xnat_experimentdata}, which runs the check once for every experiment in the database.
+     */
+    static final String QUERY_FIND_RESOURCE_SECURE_OBJECTS = "WITH " +
+                                                                     "    resources AS MATERIALIZED ( " +
                                                                      "        SELECT " +
                                                                      "            a.xnat_abstractresource_id AS resourceId, " +
                                                                      "            r.uri                      AS uri, " +

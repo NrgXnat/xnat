@@ -381,6 +381,10 @@ public class SubjectResource extends ItemResource {
             logger.error("", e);
         } catch (ActionException e) {
 			this.getResponse().setStatus(e.getStatus(),e.getMessage());
+		} catch (PersistentWorkflowUtils.EventRequirementAbsent e) {
+            // The request lacks what the site requires for its workflow entry (e.g. a justification when
+            // the site requires one): a client error, not a server failure.
+            this.getResponse().setStatus(Status.CLIENT_ERROR_BAD_REQUEST, e.getMessage());
 		} catch (Exception e) {
             this.getResponse().setStatus(Status.SERVER_ERROR_INTERNAL);
             logger.error("", e);

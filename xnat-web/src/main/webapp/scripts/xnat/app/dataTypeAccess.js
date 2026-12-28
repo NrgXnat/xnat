@@ -83,13 +83,10 @@ var XNAT = getObject(XNAT);
     }
     //
 
-    // Save the 'modified' value in the browser's localStorage only when the cached lists match it. When
-    // fresh lists are needed, it is saved by markDisplayStored() once every list has been fetched and
-    // cached: saved earlier, leaving the page before the lists arrive (which cancels their requests)
-    // stores the new value beside the old lists, and later pages keep showing the old lists.
-    if (!getFreshData) {
-        userData.setValue('accessDisplaysModified', modifiedValue);
-    }
+    // When fresh lists are needed, markDisplayStored() saves the 'modified' value in the browser's
+    // localStorage once every list has been fetched and cached. Saved here, leaving the page before the
+    // lists arrive (which cancels their requests) would store the new value beside the old lists, and
+    // later pages would keep showing the old lists.
 
     // save a list of timestamps with page urls for cache updates
     if (window.jsdebug) {

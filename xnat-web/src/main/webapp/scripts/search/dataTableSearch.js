@@ -115,16 +115,22 @@ $(window).resize(function(){ XNAT.app.tableSizer(); });
 XNAT.app.listingState = XNAT.app.listingState || (function(){
     var STATE_KEY = 'xnatListings';
 
+    function isObject(value){
+        return Object.prototype.toString.call(value) === '[object Object]';
+    }
+
+    // A copy of the saved tables, so that changing it doesn't change the browser's own state object.
     function read(){
         var state = window.history.state;
-        var saved = state && typeof state === 'object' ? state[STATE_KEY] : null;
-        return saved && saved.username === window.username && saved.tables ? saved.tables : {};
+        var saved = isObject(state) ? state[STATE_KEY] : null;
+        return isObject(saved) && window.username && saved.username === window.username && isObject(saved.tables)
+            ? Object.assign({}, saved.tables) : {};
     }
 
     function write(tables){
         try {
             var state = window.history.state;
-            var merged = Object.assign({}, state && typeof state === 'object' ? state : {});
+            var merged = Object.assign({}, isObject(state) ? state : {});
             merged[STATE_KEY] = { username: window.username, tables: tables };
             window.history.replaceState(merged, '');
         }
@@ -139,9 +145,11 @@ XNAT.app.listingState = XNAT.app.listingState || (function(){
         return entries.length > 0 && entries[0].type === 'back_forward';
     }
 
-    // Listings used to save their state in a new cookie, kept for a year, on every page load. Remove what is left.
+    // Listings used to save their state in a new cookie on every page load. Remove what is left of them. Their names
+    // were URL-encoded.
     function removeOldCookies(){
-        var prefix = 'u' + XNAT.sub64.dlxEnc(window.username).encoded;
+        if (!window.username) return;
+        var prefix = encodeURIComponent('u' + XNAT.sub64.dlxEnc(window.username).encoded);
         var path = window.location.pathname;
         document.cookie.split(/;\s*/).forEach(function(cookie){
             var name = cookie.split('=')[0];
@@ -171,17 +179,45 @@ XNAT.app.listingState = XNAT.app.listingState || (function(){
             return saved;
         },
         save: function(tableId, state){
-            var tables = Object.assign({}, read());
+            var tables = read();
             tables[tableId] = state;
             write(tables);
         },
         clear: function(tableId){
-            var tables = Object.assign({}, read());
+            var tables = read();
             delete tables[tableId];
             write(tables);
         }
     };
 })();
+
+/*
+ * Deprecated: listings no longer keep their state in cookies. These functions, and set_row_cookie and
+ * parseValueFromURI below, are kept only for plugins that call them, and will be removed in a later release.
+ */
+var CookieFunctions = {
+    // "name=value&other=value2" => {name: "value", other: "value2"}
+    alistToJSON: function(alist){
+        if (alist == undefined) return undefined;
+        var json = {};
+        alist.split("&").forEach(function(pair){
+            var end_of_key = pair.indexOf("=");
+            if (end_of_key > -1) json[pair.substring(0, end_of_key)] = pair.substring(end_of_key + 1);
+        });
+        return json;
+    },
+    // {name: "value", other: "value2"} => "name=value&other=value2&"
+    jsonToAlist: function(json){
+        if (json == undefined) return undefined;
+        return Object.keys(json).map(function(key){ return key + "=" + json[key] + "&"; }).join("");
+    },
+    set_cookie: function(cookie_name, key, value){
+        var json = CookieFunctions.alistToJSON(YAHOO.util.Cookie.get(cookie_name) || "");
+        json[key] = value;
+        YAHOO.util.Cookie.remove(cookie_name);
+        YAHOO.util.Cookie.set(cookie_name, CookieFunctions.jsonToAlist(json));
+    }
+};
 
 function DataTableSearch(_div_table_id, obj, _config, _options){
     this.setDefaultValue = function(key, value){
@@ -247,12 +283,6 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
             YAHOO.util.Event.purgeElement(this.div_table_id, true);
             YAHOO.util.Dom.get(this.div_table_id).innerHTML = "";
         }
-        else {
-            try {
-//	YAHOO.util.Cookie.remove(this.div_table_id + ".initialRequest");
-            }
-            catch(e) {}
-        }
 
         var params = "XNAT_CSRF=" + window.csrfToken + "&format=json&cache=true";
         if (obj != undefined && obj.reload != undefined) {
@@ -269,6 +299,17 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
 
 
         YAHOO.util.Connect.asyncRequest('POST', serverRoot + '/REST/search?' + params, this.initCallback, this.xml, this);
+    };
+
+    // Deprecated, see CookieFunctions. Sets the page size that the next request uses; no cookie is set.
+    this.set_row_cookie = function(newRowsPerPage){
+        this.config.rowsPerPage = parseInt(newRowsPerPage);
+    };
+
+    // Deprecated, see CookieFunctions.
+    this.parseValueFromURI = function(str, name){
+        var start = str.indexOf(name + "=");
+        return start > -1 ? str.substring(start + name.length + 1).split("&")[0] : undefined;
     };
 
     this.initFailure = function(o){
@@ -306,7 +347,7 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
         }
 
         var lastPage = Math.max(1, Math.ceil(parseInt(this.initResults.ResultSet.totalRecords) / this.config.rowsPerPage));
-        return saved.page >= 1 && saved.page <= lastPage && saved.page % 1 === 0 ? saved.page : 1;
+        return Number.isInteger(saved.page) && saved.page >= 1 && saved.page <= lastPage ? saved.page : 1;
     };
 
 	//this method allows plugins to change the url
@@ -327,8 +368,8 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
         if (this.config.rowsPerPage == undefined) {
             this.config.rowsPerPage = 200;
         }
-        this.config.initialRequest = "format=json&offset=0&limit=" + this.config.rowsPerPage;
-        var firstPage = this.restoreState();
+        var restoredPage = this.restoreState();
+        var firstPage = (this.config.initialPage != undefined) ? this.config.initialPage : restoredPage;
 
         if (this.options.showOptionsDropdown) {
             this.paginator_html = "<table width='100%'><tr><td id='" + this.div_table_id + "_xT_pT1'>{FirstPageLink} {PreviousPageLink} {PageLinks} {NextPageLink} {LastPageLink} {RowsPerPageDropdown} <strong>{CurrentPageReport}</strong></td><td align='right'><div id='" + this.div_table_id + "_sv'></div></td><td align='right' id='" + this.div_table_id + "_xT_pT3'><input type='button' id='" + this.div_table_id + "_reload' value='Reload'/></td><td width='82' align='right'><div id='" + this.div_table_id + "_options' class='yuimenubar yuimenubarnav'><div class='bd'><ul class='first-of-type'><li class='yuimenubaritem first-of-type'><a class='yuimenubaritemlabel' href='#" + this.div_table_id + "ot'>Options</a></li></ul></div></div></td></tr><tr><td style='line-height:11px;font-size:11px' id='" + this.div_table_id + "_flt' colspan='4'></td></tr></table>";
@@ -341,7 +382,7 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
         this.paginator = new YAHOO.widget.Paginator({
             containers: [this.div_table_id + "_p"],
             pageLinks: 5,
-            initialPage: (this.config.initialPage != undefined) ? this.config.initialPage : firstPage,
+            initialPage: firstPage,
             rowsPerPage: this.config.rowsPerPage,
             rowsPerPageOptions: this.rowsPerPageOptions,
             template: this.paginator_html,
@@ -398,6 +439,7 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
 
     this.getPage = function(page){
         var that = this;
+        var isRetry = false;
         var initFailure = function(o){
             if (!window.leaving) {
                 if (o.status == 401) {
@@ -405,11 +447,12 @@ function DataTableSearch(_div_table_id, obj, _config, _options){
                     window.location = serverRoot + "/app/template/Login.vm";
                 }
                 /**
-                 * If the returned status is 500, the sort may be the cause. In this case forget the saved state and
-                 * re-run the request without the sort.
+                 * If the returned status is 500, the sort may be the cause. In this case forget it, here and in the
+                 * saved state, and re-run the request without the sort.
                  */
-                else if (o.status == 500 && !this.isRetry) {
-                    this.isRetry=true;
+                else if (o.status == 500 && !isRetry) {
+                    isRetry = true;
+                    delete this.config.sortedBy;
                     XNAT.app.listingState.clear(this.div_table_id);
                     var url = that.searchURI + "?format=xList&offset=" + ((page - 1) * that.config.rowsPerPage) + "&limit=" + that.config.rowsPerPage;
 

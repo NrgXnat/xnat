@@ -427,13 +427,18 @@ function ProjectEditor(_config) {
 
                         var callback = {
                                 success:function (o) {
-                                	if( this.subjectNeedsToBeSharedIntoNewProject ) {
-                                    	this.shareSubjectIntoNewProject();
-                                	}
-                                    window.currentProject = this.selector.new_project;
-                                    closeModalPanel("modify_project");
-                                    this.selector.onModification.fire();
-                                    this.cancel();
+                                    var finish = function () {
+                                        window.currentProject = this.selector.new_project;
+                                        closeModalPanel("modify_project");
+                                        this.selector.onModification.fire();
+                                        this.cancel();
+                                    }.bind(this);
+                                    if (this.subjectNeedsToBeSharedIntoNewProject) {
+                                        // Finish only once the share is answered, whatever the answer.
+                                        this.shareSubjectIntoNewProject(event_reason, finish);
+                                    } else {
+                                        finish();
+                                    }
                                 },
                                 failure:function (o) {
                                     if (!window.leaving) {
@@ -446,9 +451,9 @@ function ProjectEditor(_config) {
                         }
                         
                         var params="";		
-                 	   	params+="event_reason="+event_reason;
+                 	   	params+="event_reason="+encodeURIComponent(event_reason || "");
                  	   	params+="&event_type=WEB_FORM";
-                 	   	params+="&event_action=Modified project";
+                 	   	params+="&event_action="+encodeURIComponent("Modified project");
                         if (this.selector.config.imageAssessors && this.selector.config.imageAssessors.length > 0) {
                             var commaSeparatedAssessorList = "";
                             for (var i = 0; i < this.selector.config.imageAssessors.length; i++) {
@@ -467,19 +472,46 @@ function ProjectEditor(_config) {
                         YAHOO.util.Connect.asyncRequest('PUT', url, callback);
                 	}                	
                     
-                	this.shareSubjectIntoNewProject = function () {
-                		
-                		// attempt this as a convenience to the user
-                		// if there is a label conflict or other issue, we'll not worry about it here
-                		// they can always share in the subject manually
+                	this.shareSubjectIntoNewProject = function (event_reason, done) {
 
+                		// Done as a convenience to the user: the session has already moved. The share carries the
+                		// same justification as the move (the site may require one), and the caller finishes only
+                		// once it is answered. If it fails (a label clash or anything else), the user is told the
+                		// subject was not shared and can share it manually.
+                		var newProject = this.selector.new_project;
+                		var subjectLabel = window.currentSubjectLabel;
                 		var url = serverRoot + "/REST"
                         		+ "/projects/" + window.currentProject
                         		+ "/subjects/" + window.currentSubject
-                        		+ "/projects/" + this.selector.new_project 
-                        		+ "?XNAT_CSRF=" + csrfToken + "&label=" + window.currentSubjectLabel;
-                		
-                        YAHOO.util.Connect.asyncRequest('PUT', url, {});
+                        		+ "/projects/" + newProject
+                        		+ "?XNAT_CSRF=" + csrfToken
+                        		+ "&label=" + encodeURIComponent(subjectLabel)
+                        		+ "&event_reason=" + encodeURIComponent(event_reason || "")
+                        		+ "&event_type=WEB_FORM"
+                        		+ "&event_action=" + encodeURIComponent("Shared subject into new project");
+
+                        var subjectName = XNAT.app.displayNames.singular.subject.toLowerCase();
+                        var projectName = XNAT.app.displayNames.singular.project.toLowerCase();
+                        var sessionName = XNAT.app.displayNames.singular.imageSession.toLowerCase();
+                        YAHOO.util.Connect.asyncRequest('PUT', url, {
+                            success: function () {
+                                done();
+                            },
+                            failure: function (o) {
+                                done();
+                                if (!window.leaving) {
+                                    var reason = (o.status == 409)
+                                        ? "The " + subjectName + " is already in the new " + projectName + ", or its label " + escapeHtml(subjectLabel) + " is already in use there."
+                                        : "ERROR (" + o.status + ")" + (o.statusText ? ": " + escapeHtml(o.statusText) : "") + ".";
+                                    xmodal.message('Share ' + XNAT.app.displayNames.singular.subject,
+                                        "The " + sessionName + " was moved to " + escapeHtml(newProject) + ", but its " + subjectName +
+                                        " could not be shared into that " + projectName + ". " + reason +
+                                        " You can share the " + subjectName + " manually.");
+                                }
+                            },
+                            cache: false,
+                            scope: this
+                        });
                     }
                     
                     this.selector.new_project = this.form.new_project.options[this.form.new_project.selectedIndex].value;

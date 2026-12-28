@@ -1074,14 +1074,36 @@ window.xmodal = getObject(window.xmodal);
         return newDialog;
     };
 
-    // return a dialog instance directly or by uid
+    // the newest stored dialog whose id is [id], or null
+    function findDialogById(id){
+        var found = null;
+        if (typeof id !== 'string' || !id) return found;
+        forOwn(dialog.dialogs, function(uid, dlg){
+            if (dlg && dlg.id === id && (!found || dlg.count > found.count)) {
+                found = dlg;
+            }
+        });
+        return found;
+    }
+
+    // return a dialog instance directly, by uid, or by id
     dialog.getDialog = function(dlg){
         var DLG = null;
+        var byId = null;
         if (dlg instanceof Dialog) {
             DLG = dlg;
         }
         else if (dialog.dialogs[dlg]) {
             DLG = dialog.dialogs[dlg];
+        }
+        // Dialogs are stored by uid, but callers often pass the id they gave the dialog,
+        // for example XNAT.ui.dialog.close('catalogs'). Find the newest dialog with that id,
+        // including one that is still opening (open() waits for its element, so the dialog
+        // is not yet the top one). Without this the top dialog is used instead, so a close
+        // that arrives while the dialog is opening closes some other dialog and leaves this
+        // one, with its mask, open.
+        else if ((byId = findDialogById(dlg))) {
+            DLG = byId;
         }
         else if (dialog.dialogs[dialog.topUID]) {
             DLG = dialog.dialogs[dialog.topUID];

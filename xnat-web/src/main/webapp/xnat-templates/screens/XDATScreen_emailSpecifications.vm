@@ -28,7 +28,14 @@
                 account, or are authorized for an account.</p>
                 <br>
                 <div class="radios">
-                    #xdatBooleanRadioYesNo("arc:ArchiveSpecification/emailSpecifications/new_user_registration" $arc.getItem() true $vr)
+                    ## Drawn from the copyAdminOnNewUserEmails preference, which is what the mail code reads.
+                    #if ($copyAdminOnNewUserEmails)
+                    <input type="radio" name="arc:ArchiveSpecification/emailSpecifications/new_user_registration" value="1" CHECKED/>&nbsp;yes
+                    <input type="radio" name="arc:ArchiveSpecification/emailSpecifications/new_user_registration" value="0"/>&nbsp;no
+                    #else
+                    <input type="radio" name="arc:ArchiveSpecification/emailSpecifications/new_user_registration" value="1"/>&nbsp;yes
+                    <input type="radio" name="arc:ArchiveSpecification/emailSpecifications/new_user_registration" value="0" CHECKED/>&nbsp;no
+                    #end
                 </div>
             </td>
         </tr>

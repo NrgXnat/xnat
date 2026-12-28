@@ -29,6 +29,8 @@ public class SetEmailSpecs extends AdminAction {
     @Override
     public void doPerform(RunData data, Context context) throws Exception {
         // Read the New User Registration answer from the request itself: once saved, the item also holds stored values.
+        // The preference set below is what counts. The answer still goes into the archive specification with the rest of
+        // the form, but nothing reads it there. The raw parameter is fine here: only yes or no is taken from it.
         final Boolean newUserRegistration = NewUserEmailSetting.submitted(data.getParameters().getString(NewUserEmailSetting.FIELD));
         XFTItem item = PopulateItem.Populate(data,"arc:ArchiveSpecification",true).getItem();
         item.setUser(TurbineUtils.getUser(data));

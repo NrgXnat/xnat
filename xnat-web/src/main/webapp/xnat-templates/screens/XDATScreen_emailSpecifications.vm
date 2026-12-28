@@ -28,7 +28,8 @@
                 account, or are authorized for an account.</p>
                 <br>
                 <div class="radios">
-                    ## Drawn from the copyAdminOnNewUserEmails preference, which is what the mail code reads.
+                    ## Drawn from the copyAdminOnNewUserEmails preference, which is what the mail code reads. The
+                    ## xdatBooleanRadioYesNo macro used below takes its value from an item, so it can't show a preference.
                     #if ($copyAdminOnNewUserEmails)
                     <input type="radio" name="arc:ArchiveSpecification/emailSpecifications/new_user_registration" value="1" CHECKED/>&nbsp;yes
                     <input type="radio" name="arc:ArchiveSpecification/emailSpecifications/new_user_registration" value="0"/>&nbsp;no

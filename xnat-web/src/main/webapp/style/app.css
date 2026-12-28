@@ -2639,6 +2639,18 @@ body #rest_deleter {
     z-index: 2203 !important;
 }
 
+body #rest_share_mask {
+    z-index: 2201 !important;
+}
+
+body #rest_share_c {
+    z-index: 2202 !important;
+}
+
+body #rest_share {
+    z-index: 2203 !important;
+}
+
 span.close {
     padding: 3px;
     margin-left: 6px;

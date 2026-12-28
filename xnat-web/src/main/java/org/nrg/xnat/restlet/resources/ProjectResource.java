@@ -58,6 +58,10 @@ import static org.restlet.data.Status.*;
 
 @Slf4j
 public class ProjectResource extends ItemResource {
+    static final String PREVENT_DATA_DELETION     = "security.prevent-data-deletion";
+    static final String DELETION_DISABLED_MESSAGE = "Data deletion is disabled on this site";
+    static final String DELETION_REFUSED_MESSAGE  = "You can't delete this project";
+
     private final XnatProjectdata project;
     private final String          projectId;
 
@@ -109,6 +113,15 @@ public class ProjectResource extends ItemResource {
             return;
         }
 
+        // A site that prevents data deletion refuses every project delete (BaseXnatProjectdata.delete throws), so
+        // refuse here, before a delete workflow is created and failed for a request that can never succeed.
+        if (XDAT.getBoolSiteConfigurationProperty(PREVENT_DATA_DELETION, false)) {
+            log.info("Refused delete of project {} by user {}: {} is set", projectId, user.getUsername(), PREVENT_DATA_DELETION);
+            getResponse().setStatus(CLIENT_ERROR_FORBIDDEN, DELETION_DISABLED_MESSAGE);
+            return;
+        }
+
+        Status failure = SERVER_ERROR_INTERNAL;
         try {
             final PersistentWorkflowI workflow = WorkflowUtils.getOrCreateWorkflowData(getEventId(), user, SCHEMA_ELEMENT_NAME, projectId, projectId, newEventInstance(EventUtils.CATEGORY.PROJECT_ADMIN, EventUtils.getDeleteAction(XnatProjectdata.SCHEMA_ELEMENT_NAME)));
             final EventMetaI          event    = workflow.buildEvent();
@@ -118,15 +131,35 @@ public class ProjectResource extends ItemResource {
                 PersistentWorkflowUtils.complete(workflow, event);
                 return;
             } catch (Exception e) {
-                log.error("An error occurred when user " + user.getUsername() + " tried to delete the project " + projectId, e);
+                failure = deleteFailureStatus(e);
+                if (failure.isClientError()) {
+                    // The checks above let this request through, so this is unexpected.
+                    log.warn("Refused delete of project {} by user {}: {}", projectId, user.getUsername(), e.getMessage());
+                } else {
+                    log.error("An error occurred when user " + user.getUsername() + " tried to delete the project " + projectId, e);
+                }
                 PersistentWorkflowUtils.fail(workflow, event);
             }
         } catch (Exception e) {
             log.error("An error occurred trying manage delete operation for user " + user.getUsername() + " on project " + projectId, e);
         }
-        // If we got here, the delete operation failed, so the server error status should always be set.
-        getResponse().setStatus(SERVER_ERROR_INTERNAL);
+        // If we got here, the delete operation failed: a refusal keeps its 403, anything else is a server error.
+        getResponse().setStatus(failure);
+    }
 
+    /**
+     * The response status for a project delete that failed. {@link BaseXnatProjectdata#delete} signals a refusal (the
+     * user may not delete the project, or the site prevents data deletion) with an {@link InvalidPermissionException}:
+     * that is a 403. Its own message is worded for data types, so it isn't sent. Any other failure is a 500.
+     *
+     * @param e the failure thrown by the delete
+     * @return the status to send
+     */
+    static Status deleteFailureStatus(final Throwable e) {
+        if (e instanceof InvalidPermissionException) {
+            return new Status(CLIENT_ERROR_FORBIDDEN, DELETION_REFUSED_MESSAGE);
+        }
+        return SERVER_ERROR_INTERNAL;
     }
 
     @Override

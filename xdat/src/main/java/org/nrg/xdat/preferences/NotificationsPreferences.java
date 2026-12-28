@@ -885,6 +885,25 @@ public class NotificationsPreferences extends EventTriggeringAbstractPreferenceB
         }
     }
 
+    /**
+     * Whether the email verification and Welcome messages sent to a new user copy the site administrator. Set from the
+     * "New User Registration" question on Administer, Set Email Settings.
+     *
+     * @return Whether to copy the site administrator. Defaults to true, as these messages always did.
+     */
+    @NrgPreference(defaultValue = "true")
+    public boolean getCopyAdminOnNewUserEmails() {
+        return getBooleanValue("copyAdminOnNewUserEmails");
+    }
+
+    public void setCopyAdminOnNewUserEmails(final boolean copyAdminOnNewUserEmails) {
+        try {
+            setBooleanValue(copyAdminOnNewUserEmails, "copyAdminOnNewUserEmails");
+        } catch (InvalidPreferenceName invalidPreferenceName) {
+            _log.error("Invalid preference name 'copyAdminOnNewUserEmails': something is very wrong here.", invalidPreferenceName);
+        }
+    }
+
     @NrgPreference(defaultValue = "false")
     public boolean getSuppressJMSFailureNotifications() {
         return getBooleanValue("suppressJMSFailureNotifications");

@@ -22,6 +22,7 @@ import org.nrg.xdat.XDAT;
 import org.nrg.xdat.entities.AliasToken;
 import org.nrg.xdat.entities.UserChangeRequest;
 import org.nrg.xdat.entities.UserRegistrationData;
+import org.nrg.xdat.preferences.NotificationsPreferences;
 import org.nrg.xdat.security.helpers.Roles;
 import org.nrg.xdat.security.helpers.Users;
 import org.nrg.xdat.security.user.XnatUserProvider;
@@ -153,7 +154,7 @@ public class AdminUtils {
 
 			String subject = "Verify Your Email Address For " + TurbineUtils.GetSystemName();
 
-			XDAT.getMailService().sendHtmlMessage(XDAT.getSiteConfigPreferences().getAdminEmail(), new String[] { user.getEmail() }, new String[] { XDAT.getSiteConfigPreferences().getAdminEmail() }, null, subject, body);
+			XDAT.getMailService().sendHtmlMessage(XDAT.getSiteConfigPreferences().getAdminEmail(), new String[] { user.getEmail() }, getNewUserEmailCc(), null, subject, body);
 		}
 	}
 
@@ -175,8 +176,16 @@ public class AdminUtils {
 
 			String subject = "Welcome to " + TurbineUtils.GetSystemName();
 
-			XDAT.getMailService().sendHtmlMessage(XDAT.getSiteConfigPreferences().getAdminEmail(), new String[] { email }, new String[] { XDAT.getSiteConfigPreferences().getAdminEmail() }, null, subject, body);
+			XDAT.getMailService().sendHtmlMessage(XDAT.getSiteConfigPreferences().getAdminEmail(), new String[] { email }, getNewUserEmailCc(), null, subject, body);
 		}
+	}
+
+	/**
+	 * The Cc list for the email verification and Welcome messages sent to a new user: the site administrator when
+	 * {@link NotificationsPreferences#getCopyAdminOnNewUserEmails()} is on, otherwise none.
+	 */
+	private static String[] getNewUserEmailCc() {
+		return XDAT.getNotificationsPreferences().getCopyAdminOnNewUserEmails() ? new String[] { XDAT.getSiteConfigPreferences().getAdminEmail() } : null;
 	}
 
 	@SuppressWarnings("UnusedReturnValue")

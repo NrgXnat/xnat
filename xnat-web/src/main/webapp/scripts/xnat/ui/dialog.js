@@ -1014,7 +1014,8 @@ window.xmodal = getObject(window.xmodal);
                 method = method || this.hideMethod || 'hide';
             }
             else {
-                method = this.showMethod || 'show';
+                // Only a toggle without a method shows a dialog that isn't open. Closing or hiding one must not open it.
+                method = method || this.showMethod || 'show';
             }
             if (/^(open|close|show|hide|fadeIn|fadeOut)$/i.test(method)) {
                 this[method]();
@@ -1074,12 +1075,15 @@ window.xmodal = getObject(window.xmodal);
         return newDialog;
     };
 
-    // the newest stored dialog whose id is [id], or null
+    // the newest stored dialog whose id is [id], or null. One that is open or opening comes before a hidden one.
     function findDialogById(id){
         var found = null;
         if (typeof id !== 'string' || !id) return found;
         forOwn(dialog.dialogs, function(uid, dlg){
-            if (dlg && dlg.id === id && (!found || dlg.count > found.count)) {
+            if (!dlg || dlg.id !== id) return;
+            var hidden = dlg.isHidden === true;
+            var foundHidden = found && found.isHidden === true;
+            if (!found || (hidden === foundHidden ? dlg.count > found.count : foundHidden)) {
                 found = dlg;
             }
         });

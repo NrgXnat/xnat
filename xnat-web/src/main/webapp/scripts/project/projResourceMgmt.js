@@ -128,6 +128,26 @@ XNAT.app.pResources={
 		});
 
 	},
+	// Where an entry stores its files: data type, folder and sub-folder, plus the scan types or
+	// assessor level when the form has them. Two entries with the same key are duplicates.
+	storageKey:function(config){
+		var trim=function(value){ return String(value || "").trim(); };
+		return JSON.stringify([trim(config.type), trim(config.label), trim(config.subdir).split("/").filter(Boolean).join("/"),
+			trim(config.filter), trim(config.level) || "default"]);
+	},
+	// Only this project's settings are checked. Any number of sessions can use the same folder.
+	folderError:function(props){
+		if(/^[0-9]+$/.test(props.label)){
+			return "Folder must contain at least one non-numeric character";
+		}
+		var key=this.storageKey(props);
+		for(var i=0;i<this.configs.length;i++){
+			if(this.storageKey(this.configs[i])===key){
+				return "Resource config with folder " + props.label + " already exists";
+			}
+		}
+		return null;
+	},
 	add:function(){		
 		var valid=true;
 		
@@ -178,8 +198,15 @@ XNAT.app.pResources={
 		});
 		
 		if(valid){
-			this.configs.push(props);
-			this.save();
+			var folderError=this.folderError(props);
+			if(folderError){
+				xmodal.message("Invalid value", folderError);
+				valid=false;
+			}
+		}
+
+		if(valid){
+			this.save(this.configs.concat([props]));
 			var scriptToRun = $("#pScriptSelect").find(":selected").text();
 			for (var i=0;i<XNAT.app.pResources.scripts.length;i++) {
 				if (scriptToRun == XNAT.app.pResources.scripts[i]["Script ID"]) {
@@ -283,13 +310,15 @@ XNAT.app.pResources={
 			}
 		}
 	},
-	save:function(){
+	// The new settings are kept only once they're stored, so a failed save can be tried again.
+	save:function(configs){
 		openModalPanel("saveResource","Saving resource configurations.");
 		YAHOO.util.Connect.asyncRequest('PUT',serverRoot+"/data/projects/" + this.id +"/config/resource_config/script?inbody=true&XNAT_CSRF=" + window.csrfToken,
         {	
         	success : function()
         	{
         		closeModalPanel('saveResource');
+        		XNAT.app.pResources.configs=configs;
         		XNAT.app.pResources.load();
 	                // Trigger automation uploader to reload handlers
 			XNAT.app.abu.loadResourceConfigs(); 
@@ -301,7 +330,7 @@ XNAT.app.pResources={
              cache:false, // Turn off caching for IE
         	 scope: this
         },
-         YAHOO.lang.JSON.stringify(this.configs));
+         YAHOO.lang.JSON.stringify(configs));
 	},
 	load:function(){
 		this.reset();
@@ -382,8 +411,9 @@ XNAT.app.pResources={
 		$("#pResource_exist").html(tmpHtml);
 	},
 	remove:function(index){
-		this.configs.splice(index,1);
-		this.save();
+		var configs=this.configs.slice();
+		configs.splice(index,1);
+		this.save(configs);
 	}
 }
 //implements button functionaly

@@ -46,7 +46,6 @@
             </td>
         </tr>
         
-        #if($siteConfig.emailProjectAccessRequestToAdmin)
         <tr>
             <th>Project Access Requests</th>
         </tr>
@@ -60,7 +59,6 @@
                 </div>
             </td>
         </tr>
-        #end
         
         <tr>
             <th>Transfers</th>

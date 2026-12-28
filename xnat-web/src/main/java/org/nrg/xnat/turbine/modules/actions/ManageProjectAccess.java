@@ -30,6 +30,7 @@ import org.nrg.xft.exception.InvalidPermissionException;
 import org.nrg.xft.exception.ItemNotFoundException;
 import org.nrg.xft.security.UserI;
 import org.nrg.xft.utils.XftStringUtils;
+import org.nrg.xnat.turbine.utils.ProjectAccessEmailSetting;
 import org.nrg.xnat.utils.WorkflowUtils;
 
 import java.util.ArrayList;
@@ -143,7 +144,7 @@ public class ManageProjectAccess extends SecureAction {
 
                 String[] cc = new String[]{user.getEmail()};
                 String[] to = new String[]{email};
-                String[] bcc = new String[]{XDAT.getSiteConfigPreferences().getAdminEmail()};
+                String[] bcc = ProjectAccessEmailSetting.adminCopies();
 
                 ProcessAccessRequest.SendAccessApprovalEmail(body, subject, to, cc, bcc);
             } catch (Exception e) {

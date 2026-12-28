@@ -198,6 +198,9 @@ public class XNATCatalogTemplateResourceQueryTest {
                     assertThat(_template.getJdbcTemplate().queryForList("SELECT DISTINCT action FROM permission_calls", String.class))
                             .as("%s, %s, %s: actions checked", plan, request.getKey(), user)
                             .isSubsetOf("read");
+                    assertThat(_template.getJdbcTemplate().queryForList("SELECT DISTINCT username FROM permission_calls", String.class))
+                            .as("%s, %s, %s: users checked", plan, request.getKey(), user)
+                            .isSubsetOf(user);
                 }
             }
         }

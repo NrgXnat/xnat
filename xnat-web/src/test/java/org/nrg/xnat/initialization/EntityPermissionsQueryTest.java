@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.Assume.assumeTrue;
@@ -245,6 +246,7 @@ public class EntityPermissionsQueryTest {
             template.execute("CREATE INDEX mapping_field ON xdat_field_mapping (field)");
             template.execute("CREATE INDEX mapping_value_field ON xdat_field_mapping (field_value, field)");
             template.execute("CREATE INDEX mapping_partial ON xdat_field_mapping (field, field_value) WHERE read_element = 1");
+            template.execute("CREATE INDEX mapping_include ON xdat_field_mapping (field) INCLUDE (field_value)");
             template.execute("CREATE INDEX mapping_hash ON xdat_field_mapping USING HASH (field)");
             return null;
         });
@@ -271,6 +273,58 @@ public class EntityPermissionsQueryTest {
             assertThat(template.queryForObject("SELECT indisvalid FROM pg_index WHERE indexrelid = '" + INDEX + "'::regclass", Boolean.class)).isTrue();
             return null;
         });
+    }
+
+    @Test
+    public void theIndexScriptKeepsAnotherIndexOfItsName() throws SQLException, IOException {
+        final List<String> others = Arrays.asList("CREATE UNIQUE INDEX " + INDEX + " ON xdat_field_mapping (xdat_field_mapping_id)",
+                                                  "CREATE INDEX " + INDEX + " ON xdat_usergroup (id)",
+                                                  "ALTER TABLE xdat_usergroup ADD CONSTRAINT " + INDEX + " UNIQUE (xdat_usergroup_id)");
+        for (final String other : others) {
+            withTemplate(template -> {
+                template.execute("DROP INDEX IF EXISTS " + INDEX);
+                template.execute(other);
+                return null;
+            });
+            final String before = definition();
+
+            runIndexScript();
+            runIndexScript();
+
+            assertThat((String) definition()).as(other).isEqualTo(before);
+            withTemplate(template -> {
+                final List<String> built = indexes(template).entrySet().stream().filter(index -> index.getValue().endsWith("(field, field_value)")).map(Map.Entry::getKey).collect(Collectors.toList());
+                assertThat(built).as(other).hasSize(1);
+                template.execute("DROP INDEX " + built.get(0));
+                return null;
+            });
+        }
+    }
+
+    @Test
+    public void aFailedBuildDoesNotUndoTheOtherScripts() throws SQLException, IOException {
+        try (final Connection connection = connect(); final Statement statement = connection.createStatement()) {
+            connection.setAutoCommit(false);
+            statement.execute("SET search_path = " + _schema);
+            statement.execute("CREATE TABLE made_by_another_script (id INTEGER)");
+            // A value too long for a btree index makes the build fail.
+            statement.execute("ALTER TABLE xdat_field_mapping ALTER COLUMN field_value TYPE TEXT");
+            statement.execute("INSERT INTO xdat_field_mapping (field, field_value) SELECT 'x', string_agg(md5(i::text), '') FROM generate_series(1, 1000) i");
+            statement.execute(inFixture(resource(INDEX_SCRIPT)));
+            assertThat(statement.getWarnings() == null).as("the script gave no warning").isFalse();
+            assertThat(statement.getWarnings().getMessage()).contains("xdat_field_mapping");
+            connection.commit();
+        }
+
+        withTemplate(template -> {
+            assertThat(template.queryForObject("SELECT count(*) FROM made_by_another_script", Integer.class)).isZero();
+            assertThat(indexes(template)).doesNotContainKey(INDEX);
+            return null;
+        });
+    }
+
+    private String definition() throws SQLException {
+        return withTemplate(template -> template.queryForObject("SELECT pg_get_indexdef('" + INDEX + "'::regclass)", String.class));
     }
 
     /** The function as XNAT had it before: the default estimate for a set-returning function, and no index. */

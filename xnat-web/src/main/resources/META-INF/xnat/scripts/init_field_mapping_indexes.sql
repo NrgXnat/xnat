@@ -14,48 +14,61 @@
 -- The build locks xdat_field_mapping against writes until initialization commits. The check runs again after the
 -- lock is taken, so two nodes starting together don't both build it.
 --
+-- All of the init scripts run in one transaction, and permission checks work without this index, only slower. So a
+-- build that fails is undone and logged as a warning, and the other scripts still take effect.
+--
 
 DO
 $_$
 DECLARE
+    named   REGCLASS;
     indexed BOOLEAN;
 BEGIN
-    SELECT EXISTS(SELECT 1
-                  FROM pg_index i
-                      JOIN pg_class c ON c.oid = i.indexrelid
-                      JOIN pg_am am ON am.oid = c.relam
-                  WHERE i.indrelid = 'public.xdat_field_mapping'::REGCLASS
-                    AND am.amname = 'btree'
-                    AND i.indisvalid
-                    AND i.indpred IS NULL
-                    AND i.indkey[0] = (SELECT attnum FROM pg_attribute WHERE attrelid = i.indrelid AND attname = 'field')
-                    AND i.indkey[1] = (SELECT attnum FROM pg_attribute WHERE attrelid = i.indrelid AND attname = 'field_value'))
-    INTO indexed;
-    IF indexed
+    FOR attempt IN 1..2
+    LOOP
+        SELECT EXISTS(SELECT 1
+                      FROM pg_index i
+                          JOIN pg_class c ON c.oid = i.indexrelid
+                          JOIN pg_am am ON am.oid = c.relam
+                      WHERE i.indrelid = 'public.xdat_field_mapping'::REGCLASS
+                        AND am.amname = 'btree'
+                        AND i.indisvalid
+                        AND i.indpred IS NULL
+                        AND i.indnkeyatts >= 2 -- Columns after these are only INCLUDEd, and can't be searched.
+                        AND i.indkey[0] = (SELECT attnum FROM pg_attribute WHERE attrelid = i.indrelid AND attname = 'field')
+                        AND i.indkey[1] = (SELECT attnum FROM pg_attribute WHERE attrelid = i.indrelid AND attname = 'field_value'))
+        INTO indexed;
+        IF indexed
+        THEN
+            RETURN;
+        END IF;
+        IF attempt = 1
+        THEN
+            LOCK TABLE public.xdat_field_mapping IN SHARE ROW EXCLUSIVE MODE;
+        END IF;
+    END LOOP;
+
+    -- An invalid index of this name on this table, such as one left by a failed CREATE INDEX CONCURRENTLY, is
+    -- replaced. Anything else that has the name is left alone, and the database chooses another name for the index.
+    named := to_regclass('public.xdat_field_mapping_field_field_value');
+    IF EXISTS(SELECT 1
+              FROM pg_index
+              WHERE indexrelid = named
+                AND indrelid = 'public.xdat_field_mapping'::REGCLASS
+                AND NOT indisvalid
+                AND NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conindid = named))
     THEN
-        RETURN;
+        DROP INDEX public.xdat_field_mapping_field_field_value;
+        named := NULL;
     END IF;
-
-    LOCK TABLE public.xdat_field_mapping IN SHARE ROW EXCLUSIVE MODE;
-
-    SELECT EXISTS(SELECT 1
-                  FROM pg_index i
-                      JOIN pg_class c ON c.oid = i.indexrelid
-                      JOIN pg_am am ON am.oid = c.relam
-                  WHERE i.indrelid = 'public.xdat_field_mapping'::REGCLASS
-                    AND am.amname = 'btree'
-                    AND i.indisvalid
-                    AND i.indpred IS NULL
-                    AND i.indkey[0] = (SELECT attnum FROM pg_attribute WHERE attrelid = i.indrelid AND attname = 'field')
-                    AND i.indkey[1] = (SELECT attnum FROM pg_attribute WHERE attrelid = i.indrelid AND attname = 'field_value'))
-    INTO indexed;
-    IF indexed
+    IF named IS NULL
     THEN
-        RETURN;
+        CREATE INDEX xdat_field_mapping_field_field_value ON public.xdat_field_mapping (field, field_value);
+    ELSE
+        CREATE INDEX ON public.xdat_field_mapping (field, field_value);
     END IF;
-
-    -- An index of this name that isn't valid, such as one left by a failed CREATE INDEX CONCURRENTLY, is replaced.
-    DROP INDEX IF EXISTS public.xdat_field_mapping_field_field_value;
-    CREATE INDEX xdat_field_mapping_field_field_value ON public.xdat_field_mapping (field, field_value);
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE WARNING 'Could not create the index on xdat_field_mapping (field, field_value), so permission checks may be slow: %', SQLERRM;
 END
 $_$;

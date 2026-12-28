@@ -179,9 +179,14 @@ public class ModifyItem  extends SecureAction {
                     } catch (RuntimeException e) {
                         log.error("", e);
                     }
+                    final boolean isNew = dbVersion == null && isNewExperimentOrSubject(first);
+                    final String  key   = first.getPKValueString();
                     save(first,data,context,c);
                     PersistentWorkflowUtils.confirmID(first, wrk);
                     PersistentWorkflowUtils.complete(wrk,c);
+                    if (isNew) {
+                        triggerCreate(first, key);
+                    }
         		} catch (Exception e) {
                     PersistentWorkflowUtils.confirmID(first, wrk);
                     PersistentWorkflowUtils.fail(wrk,c);
@@ -234,21 +239,44 @@ public class ModifyItem  extends SecureAction {
         this.returnEditItemIdentifier = returnEditItemIdentifier;
     }
 
-    /**
-     * Saves the item. When the save succeeds and the item is a new experiment or subject, a create event is triggered,
-     * as it is for items created through the REST API, so that cached data type counts include the new item.
-     */
     public void save(XFTItem first,RunData data, Context context, EventMetaI c) throws InvalidItemException,Exception{
-        // This has to be determined before the save: afterwards the item always has a database version.
-        final boolean isNew = isExperimentOrSubject(first) && first.getCurrentDBVersion() == null;
-        final boolean saved = SaveItemHelper.unauthorizedSave(first, XDAT.getUserDetails(), false, allowDataDeletion(), c);
-        if (saved && isNew) {
-            XDAT.triggerXftItemEvent(first, XftItemEvent.CREATE);
+        SaveItemHelper.unauthorizedSave(first, XDAT.getUserDetails(), false, allowDataDeletion(), c);
+    }
+
+    /**
+     * Whether the item is an experiment or subject that isn't stored yet, by its key or by its unique fields. If the
+     * database can't be asked, it is not taken to be new. This has to be called before the save.
+     */
+    boolean isNewExperimentOrSubject(final XFTItem item) {
+        try {
+            return (item.instanceOf("xnat:experimentData") || item.instanceOf("xnat:subjectData")) && !isStored(item);
+        } catch (Exception e) {
+            log.warn("Couldn't tell whether the {} being saved is new, so no create event will be triggered for it", item.getXSIType(), e);
+            return false;
         }
     }
 
-    private static boolean isExperimentOrSubject(final XFTItem item) throws ElementNotFoundException {
-        return item.instanceOf("xnat:experimentData") || item.instanceOf("xnat:subjectData");
+    boolean isStored(final XFTItem item) throws Exception {
+        if (item.hasPK()) {
+            final ItemSearch search = new ItemSearch();
+            search.setElement(item.getGenericSchemaElement());
+            search.setCriteriaCollection(item.getPkSearch(false));
+            if (search.exec(false, false).size() > 0) {
+                return true;
+            }
+        }
+        return item.hasUniques() && item.getUniqueMatches(false).size() > 0;
+    }
+
+    /**
+     * Triggers a create event for a new item once it is stored and its workflow is complete, as for items created
+     * through the REST API, so that cached data type counts include it. No event is triggered if the save stored the
+     * item as another one that has the same unique fields, which gives it that one's key.
+     */
+    void triggerCreate(final XFTItem item, final String keyBeforeSave) {
+        if (StringUtils.isBlank(keyBeforeSave) || StringUtils.equals(keyBeforeSave, item.getPKValueString())) {
+            XDAT.triggerXftItemEvent(item, XftItemEvent.CREATE);
+        }
     }
 
     @SuppressWarnings("serial")

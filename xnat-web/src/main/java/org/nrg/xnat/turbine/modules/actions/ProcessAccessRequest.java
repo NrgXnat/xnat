@@ -33,6 +33,7 @@ import org.nrg.xft.event.persist.PersistentWorkflowI;
 import org.nrg.xft.event.persist.PersistentWorkflowUtils;
 import org.nrg.xft.exception.InvalidPermissionException;
 import org.nrg.xft.security.UserI;
+import org.nrg.xnat.turbine.utils.ProjectAccessEmailSetting;
 import org.nrg.xnat.turbine.utils.ProjectAccessRequest;
 import org.nrg.xnat.utils.WorkflowUtils;
 
@@ -94,7 +95,7 @@ public class ProcessAccessRequest extends SecureAction {
 				String subject = TurbineUtils.GetSystemName() + " Access Request for " + project.getName() + " Denied";
 
 				try {
-					XDAT.getMailService().sendHtmlMessage(from, other.getEmail(), user.getEmail(), XDAT.getSiteConfigPreferences().getAdminEmail(), subject, body);
+					XDAT.getMailService().sendHtmlMessage(from, other.getEmail(), user.getEmail(), ProjectAccessEmailSetting.adminCopy(), subject, body);
 				} catch (Exception e) {
 					logger.error("Unable to send denial email",e);
 				}
@@ -180,7 +181,7 @@ public class ProcessAccessRequest extends SecureAction {
 
 				String[] to = new String[]{other.getEmail()};
 				String from = XDAT.getSiteConfigPreferences().getAdminEmail();
-				String[] cc = new String[]{XDAT.getSiteConfigPreferences().getAdminEmail()};
+				String[] cc = ProjectAccessEmailSetting.adminCopies();
 				SendAccessApprovalEmail(body, subject, to, cc, projectOwnerEmails);
 			}
         }

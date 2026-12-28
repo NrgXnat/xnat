@@ -38,6 +38,7 @@ import org.nrg.xft.exception.DBPoolException;
 import org.nrg.xft.exception.InvalidItemException;
 import org.nrg.xft.security.UserI;
 import org.nrg.xnat.turbine.modules.actions.ProcessAccessRequest;
+import org.nrg.xnat.turbine.utils.ProjectAccessEmailSetting;
 import org.nrg.xnat.turbine.utils.ProjectAccessRequest;
 import org.nrg.xnat.utils.WorkflowUtils;
 import org.restlet.Context;
@@ -165,7 +166,7 @@ public class ProjectMemberResource extends SecureResource {
 
                                     String[] to = new String[]{newUser.getEmail()};
                                     String[] cc = new String[]{user.getEmail()};
-                                    String[] bcc = new String[]{XDAT.getSiteConfigPreferences().getAdminEmail()};
+                                    String[] bcc = ProjectAccessEmailSetting.adminCopies();
                                     ProcessAccessRequest.SendAccessApprovalEmail(body, subject, to, cc, bcc);
                                 } catch (Throwable e) {
                                     log.error("", e);

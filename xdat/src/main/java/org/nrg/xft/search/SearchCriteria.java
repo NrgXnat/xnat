@@ -558,9 +558,32 @@ public class SearchCriteria implements SQLClause {
             }
         }
 
+        if (isNullComparison()) {
+            // "col IS NULL" must stay literal SQL: a parameter after IS ("col IS ?") is a syntax error.
+            copy.value = value == null ? "NULL" : value;
+            return copy;
+        }
+
         copy.value=tracker.trackValue(value,DBAction.TypeParser(value,this.getCleanedType(),false));
 
         return copy;
+    }
+
+    /**
+     * Whether this criterion is an IS NULL / IS NOT NULL test, either as the comparison itself or as
+     * IS / IS NOT with the literal value NULL or NOT NULL (as built by {@link org.nrg.xft.XFTItem} for
+     * null fields). Those are rendered as SQL keywords by {@link #getSQLClause(QueryOrganizerI)} and must
+     * not be turned into prepared statement parameters.
+     *
+     * @return true for null tests.
+     */
+    private boolean isNullComparison() {
+        final String comparison = StringUtils.trimToEmpty(comparison_type);
+        if (StringUtils.equalsAnyIgnoreCase(comparison, "IS NULL", "IS NOT NULL")) {
+            return true;
+        }
+        final String literal = value instanceof String string ? string.trim() : null;
+        return StringUtils.equalsAnyIgnoreCase(comparison, "IS", "IS NOT") && StringUtils.equalsAnyIgnoreCase(literal, "NULL", "NOT NULL");
     }
 }
 

@@ -145,6 +145,30 @@ public class TriageFileMoverTest {
     }
 
     @Test
+    public void approvingAFolderRemovesItsManifestAndEmptyFolders() throws Exception {
+        write("triage", "projects", "PROJECT", "resources", "1700000000000", "files", ".manifest");
+        Files.createDirectories(_upload.getParentFile().toPath().resolve("sub"));
+        Files.delete(_upload.toPath());
+
+        new TriageFileMover().cleanup(_upload.getParentFile());
+
+        assertThat(_upload.getParentFile().getParentFile()).doesNotExist();
+        assertThat(_upload.getParentFile().getParentFile().getParentFile()).exists();
+    }
+
+    @Test
+    public void approvingAFolderKeepsFilesThatWereNotStored() throws Exception {
+        final File manifest = write("triage", "projects", "PROJECT", "resources", "1700000000000", "files", ".manifest");
+        final File added    = write("triage", "projects", "PROJECT", "resources", "1700000000000", "files", "sub", "added.dcm");
+        Files.delete(_upload.toPath());
+
+        new TriageFileMover().cleanup(_upload.getParentFile());
+
+        assertThat(added).exists();
+        assertThat(manifest).exists();
+    }
+
+    @Test
     public void aMoveInsideTheResourceGoesAhead() throws Exception {
         final ResourceModifierA   modifier = mock(ResourceModifierA.class);
         final TriageFileMover     mover    = moverAddingWith(modifier);

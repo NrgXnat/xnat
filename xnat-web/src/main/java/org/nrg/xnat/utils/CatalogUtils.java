@@ -69,6 +69,7 @@ import java.nio.file.Files;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
@@ -2031,6 +2032,12 @@ public class CatalogUtils {
             // when the destination keeps only the file name. Storing both would lose one of them.
             throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "More than one of the files would be stored as " + instance + ".");
         }
+        final Path tmpRootPath = tmpRoot.toAbsolutePath().normalize();
+        for (Path parent = tmpAsFile.toPath().toAbsolutePath().normalize().getParent(); parent != null && parent.startsWith(tmpRootPath); parent = parent.getParent()) {
+            if (Files.exists(parent) && !Files.isDirectory(parent)) {
+                throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "One of the files would be stored in a folder at the path of another: " + instance + ".");
+            }
+        }
         Files.createDirectories(tmpAsFile.getParentFile().toPath());
         if (fileWriter instanceof StoredFile storedFile && storedFile.consumesSource()) {
             // Don't let staging consume a stored file (e.g. a quarantined file being approved): if the commit then
@@ -2038,12 +2045,10 @@ public class CatalogUtils {
             // still be there. The original is deleted after a successful commit instead.
             final Map<Path, StagedSource> copies = stageCopyOf(storedFile, tmpAsFile);
             for (final Map.Entry<Path, StagedSource> copy : copies.entrySet()) {
-                final File file = copy.getKey().toFile();
                 if (copy.getKey().equals(tmpAsFile.toPath())) {
                     staged.add(stageOne(copy.getKey(), instance, copy.getValue()));
-                } else if (XNAT_CATALOGABLE_FILE_FILTER.accept(file)) {
-                    // As for a written directory below, only a directory's catalogable files are stored (and deleted).
-                    staged.add(stageOne(copy.getKey(), instance + "/" + relativeAsInstance(tmpAsFile, file), copy.getValue()));
+                } else {
+                    staged.add(stageOne(copy.getKey(), instance + "/" + relativeAsInstance(tmpAsFile, copy.getKey().toFile()), copy.getValue()));
                 }
             }
             return;
@@ -2108,17 +2113,21 @@ public class CatalogUtils {
 
     /**
      * Stages a stored file, or the files in a stored directory, by copying them, without removing them. The staged
-     * files are independent copies: nothing written to an original afterwards reaches the stored file. A symbolic link
-     * is copied as the file it leads to.
+     * files are independent copies: nothing written to an original afterwards reaches the stored file. Only a
+     * directory's catalogable files are staged. Its other files, and any symbolic links, stay where they are.
      *
      * @return Each staged copy, with the original it was copied from and what that original looked like.
      *
-     * @throws ClientException With status 409 when an original changed while it was being copied.
+     * @throws ClientException With status 409 when an original changed while it was being copied, or 400 when the
+     *                         stored file is itself a symbolic link.
      */
     private static Map<Path, StagedSource> stageCopyOf(final StoredFile storedFile, final File tmpAsFile) throws IOException, ClientException {
         final File stored = storedFile.getStored();
         if (!stored.exists()) {
             throw new FileNotFoundException(stored.getAbsolutePath());
+        }
+        if (Files.isSymbolicLink(stored.toPath())) {
+            throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST, "The file " + stored.getName() + " is a link, not a file, so it can't be stored.");
         }
         final Map<Path, StagedSource> copies = new LinkedHashMap<>();
         if (!stored.isDirectory()) {
@@ -2128,7 +2137,7 @@ public class CatalogUtils {
         final Path root = stored.toPath();
         final List<Path> files;
         try (final Stream<Path> walk = Files.walk(root)) {
-            files = walk.filter(Files::isRegularFile).collect(Collectors.toList());
+            files = walk.filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && XNAT_CATALOGABLE_FILE_FILTER.accept(file.toFile())).collect(Collectors.toList());
         }
         Files.createDirectories(tmpAsFile.toPath());
         for (final Path original : files) {
@@ -2200,12 +2209,20 @@ public class CatalogUtils {
     }
 
     /**
-     * Deletes a file if it is still the file that was copied. The file is first renamed to a name of its own, so a file
-     * put in its place from then on is never deleted; when the renamed file turns out to be a different one, it is
-     * renamed back.
+     * Deletes a file if it is still the file that was copied. A file that has changed is left alone. Otherwise it is
+     * renamed to a name of its own and checked again, so a file put in its place at any point is never deleted; when
+     * the renamed file turns out to be a different one after all, it is renamed back.
      */
     private static void deleteIfUnchanged(final Path original, final SourceState state) {
-        final Path claimed = original.resolveSibling("." + original.getFileName() + ".xnat-delete-" + UUID.randomUUID());
+        if (!Files.exists(original, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        if (!state.matches(original)) {
+            log.warn("Kept {}: it was replaced or changed after it was copied to the catalog", original);
+            return;
+        }
+        // The name doesn't include the original's, which can already be as long as the file system allows.
+        final Path claimed = original.resolveSibling(".xnat-delete-" + UUID.randomUUID());
         try {
             Files.move(original, claimed, StandardCopyOption.ATOMIC_MOVE);
         } catch (NoSuchFileException e) {

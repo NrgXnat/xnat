@@ -1,3 +1,12 @@
+/*
+ * web: org.nrg.xnat.utils.TestCatalogUtilsStaging
+ * XNAT http://www.xnat.org
+ * Copyright (c) 2005-2026, Washington University School of Medicine and Howard Hughes Medical Institute
+ * All Rights Reserved
+ *
+ * Released under the Simplified BSD.
+ */
+
 package org.nrg.xnat.utils;
 
 import java.io.File;
@@ -218,6 +227,61 @@ public class TestCatalogUtilsStaging {
                 });
         assertThat(first).hasContent("FIRST");
         assertThat(second).hasContent("SECOND");
+    }
+
+    @Test
+    public void aFileAndAFolderAtTheSamePathAreRefused() throws Exception {
+        final File file   = write(new File(sourceDir, "foo"), "FILE");
+        final File folder = new File(sourceDir, "other/foo");
+        write(new File(folder, "bar.txt"), "BAR");
+
+        for (final List<StoredFile> files : List.of(List.of(new StoredFile(file, true), new StoredFile(folder, true, null, true)),
+                                                    List.of(new StoredFile(folder, true, null, true), new StoredFile(file, true)))) {
+            org.apache.commons.io.FileUtils.cleanDirectory(tmpRoot.toFile());
+            assertThatThrownBy(() -> CatalogUtils.stageUploads(files, null, false, tmpRoot))
+                    .isInstanceOfSatisfying(ClientException.class, e -> assertThat(e.getStatus().getCode()).isEqualTo(409));
+        }
+        assertThatThrownBy(() -> CatalogUtils.stageUploads(List.of(new StoredFile(file, true, "a", false), new StoredFile(file, true, "a/foo", false)), null, false, tmpRoot))
+                .isInstanceOfSatisfying(ClientException.class, e -> assertThat(e.getStatus().getCode()).isEqualTo(409));
+        assertThat(file).hasContent("FILE");
+    }
+
+    @Test
+    public void aFileWithALongNameIsDeletedAfterTheCommit() throws Exception {
+        final File original = write(new File(sourceDir, "a".repeat(250) + ".txt"), "CONTENT");
+        final List<CatalogUtils.StagedEntry> staged = stage(new StoredFile(original, false));
+
+        CatalogUtils.deleteCommittedSources(staged, Collections.emptyList());
+
+        assertThat(sourceDir.list()).isEmpty();
+    }
+
+    @Test
+    public void onlyADirectorysCatalogableFilesAreStoredAndDeleted() throws Exception {
+        final File outside = write(temporaryFolder.newFile("outside.txt"), "OUTSIDE");
+        final File dir     = new File(sourceDir, "dir");
+        final File file    = write(new File(dir, "a.txt"), "A");
+        final File ignored = write(new File(dir, "resource_catalog.xml"), "CATALOG");
+        final Path link    = Files.createSymbolicLink(dir.toPath().resolve("link.txt"), outside.toPath());
+
+        final List<CatalogUtils.StagedEntry> staged = stage(new StoredFile(dir, false, null, true));
+
+        assertThat(staged).extracting(CatalogUtils.StagedEntry::instance).containsExactly("dir/a.txt");
+        CatalogUtils.deleteCommittedSources(staged, Collections.emptyList());
+        assertThat(file).doesNotExist();
+        assertThat(ignored).exists();
+        assertThat(Files.isSymbolicLink(link)).isTrue();
+        assertThat(outside).hasContent("OUTSIDE");
+    }
+
+    @Test
+    public void aLinkIsRefused() throws Exception {
+        final File outside = write(temporaryFolder.newFile("outside.txt"), "OUTSIDE");
+        final Path link    = Files.createSymbolicLink(sourceDir.toPath().resolve("link.txt"), outside.toPath());
+
+        assertThatThrownBy(() -> stage(new StoredFile(link.toFile(), false)))
+                .isInstanceOfSatisfying(ClientException.class, e -> assertThat(e.getStatus().getCode()).isEqualTo(400));
+        assertThat(outside).hasContent("OUTSIDE");
     }
 
     @Test

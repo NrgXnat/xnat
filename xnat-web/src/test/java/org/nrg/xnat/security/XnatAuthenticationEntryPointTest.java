@@ -60,6 +60,29 @@ public class XnatAuthenticationEntryPointTest {
         assertThat(response.getHeader("Cache-Control")).isNull();
     }
 
+    @Test
+    public void redirectOfABrowserFromADataPathIsNotStored() throws Exception {
+        when(detector.isDataPath(any())).thenReturn(true);
+        when(detector.isInteractiveAgent(any())).thenReturn(true);
+
+        final MockHttpServletResponse response = commence("/data/projects");
+
+        assertThat(response.getStatus()).isEqualTo(302);
+        assertThat(response.getHeader("Cache-Control")).contains("no-store");
+    }
+
+    @Test
+    public void redirectOfAnExpiredSessionIsNotStored() throws Exception {
+        final SiteConfigPreferences preferences = mock(SiteConfigPreferences.class);
+        when(preferences.getSiteId()).thenReturn("XNAT");
+        final MockHttpServletResponse response = new MockHttpServletResponse();
+
+        new XnatRedirectStrategy(preferences, detector).sendRedirect(new MockHttpServletRequest("GET", "/"), response, "/app/template/Login.vm");
+
+        assertThat(response.getStatus()).isEqualTo(302);
+        assertThat(response.getHeader("Cache-Control")).contains("no-store");
+    }
+
     private MockHttpServletResponse commence(final String uri) throws Exception {
         final MockHttpServletResponse response = new MockHttpServletResponse();
         entryPoint.commence(new MockHttpServletRequest("GET", uri), response, new InsufficientAuthenticationException("Not logged in"));

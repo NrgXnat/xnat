@@ -2639,6 +2639,31 @@ body #rest_deleter {
     z-index: 2203 !important;
 }
 
+body #rest_share_mask {
+    z-index: 2201 !important;
+}
+
+body #rest_share_c {
+    z-index: 2202 !important;
+}
+
+body #rest_share {
+    z-index: 2203 !important;
+}
+
+/* The "Sharing data into ..." panel opens while the sharing dialog is still open, so it goes above it. */
+body #a_share_mask {
+    z-index: 2204 !important;
+}
+
+body #a_share_c {
+    z-index: 2205 !important;
+}
+
+body #a_share {
+    z-index: 2206 !important;
+}
+
 span.close {
     padding: 3px;
     margin-left: 6px;

@@ -633,13 +633,13 @@ if (typeof XNAT.app.abu === 'undefined') {
                     }
                     xmodal.close(XNAT.app.abu.abuConfigs.modalOpts.id);
                     if (abu._fileUploader.readyForProcessing) {
-                        setTimeout(function () {
-                            window.location.reload(true);
-                        }, 20);
-                        xmodal.message('Please Wait', 'Reloading page.  Please wait.');
+                        XNAT.app.abu.reloadWhenRequestsFinish();
+                        // This can take a while, so there is no button to close it and carry on with.
+                        xmodal.loading.open('Reloading page. Please wait.');
                     }
                 },
                 uploadStartedFunction: function () {
+                    XNAT.app.abu.uploadCompleted = false;
                     if (abu._fileUploader._currentAction.indexOf("import-handler=" + XNAT.app.abu.importHandler) >= 0 && (typeof (XNAT.app.abu.buildPath) == 'undefined' || XNAT.app.abu.buildPath == '')) {
                         XNAT.app.abu.initializeBuildPath();
                     }
@@ -1005,6 +1005,37 @@ if (typeof XNAT.app.abu === 'undefined') {
         return true;
     }
 
+    // The catalog refresh and workflow requests sent after an upload that have not finished yet.
+    XNAT.app.abu.unfinishedRequests = [];
+
+    // The longest to wait for those requests before reloading the page anyway, in milliseconds.
+    XNAT.app.abu.reloadTimeLimit = 30000;
+
+    XNAT.app.abu.trackRequest = function (request) {
+        XNAT.app.abu.unfinishedRequests.push(request);
+        request.always(function () {
+            XNAT.app.abu.unfinishedRequests = XNAT.app.abu.unfinishedRequests.filter(function (other) {
+                return other !== request;
+            });
+        });
+    }
+
+    // Reloading the page cancels its unfinished requests, which would leave the resource's file count
+    // wrong and could lose the workflow event. So reload once they have finished, whatever their outcome.
+    XNAT.app.abu.reloadWhenRequestsFinish = function () {
+        if (XNAT.app.abu.reloadPending) {
+            return;
+        }
+        XNAT.app.abu.reloadPending = true;
+        var started = Date.now();
+        var check = setInterval(function () {
+            if (XNAT.app.abu.unfinishedRequests.length === 0 || Date.now() - started >= XNAT.app.abu.reloadTimeLimit) {
+                clearInterval(check);
+                window.location.reload(true);
+            }
+        }, 20);
+    }
+
     XNAT.app.abu.updateResourceStats = function () {
         if (XNAT.app.abu.usageSelect !== 'Launch') {
             if (abu._fileUploader._currentAction.indexOf("import-handler=" + XNAT.app.abu.importHandler) < 0) {
@@ -1023,6 +1054,7 @@ if (typeof XNAT.app.abu === 'undefined') {
                     context: this,
                     dataType: 'text'
                 });
+                XNAT.app.abu.trackRequest(updateStatsAjax);
                 updateStatsAjax.done(function (data, textStatus, jqXHR) {
                     // Do nothing.
                 });
@@ -1066,6 +1098,7 @@ if (typeof XNAT.app.abu === 'undefined') {
                     context: this,
                     dataType: 'text'
                 });
+                XNAT.app.abu.trackRequest(processAjax);
                 processAjax.done(function (data, textStatus, jqXHR) {
                     console.log(XNAT.app.abu.processReturnedText(data, true));
                 });
@@ -1210,6 +1243,7 @@ if (typeof XNAT.app.abu === 'undefined') {
             context: this,
             dataType: 'text'
         });
+        XNAT.app.abu.trackRequest(processAjax);
         processAjax.done(function (data, textStatus, jqXHR) {
             $(".abu-upload-list").css('display', 'none');
             $(".abu-upload-list").html('');
@@ -1757,7 +1791,16 @@ if (typeof XNAT.app.abu === 'undefined') {
         }
     }
 
+    // Whether completeFileUpload() has run for the latest upload.
+    XNAT.app.abu.uploadCompleted = false;
+
+    // This is called when an upload finishes and again when the dialog is closed, but has to refresh the catalog and
+    // create the workflow only once for an upload.
     XNAT.app.abu.completeFileUpload = function () {
+        if (XNAT.app.abu.uploadCompleted) {
+            return;
+        }
+        XNAT.app.abu.uploadCompleted = true;
         XNAT.app.abu.updateResourceStats();
         // Create workflow if we just uploaded files without any script processing (otherwise, workflow will have been generated there)
         if (!XNAT.app.abu.filesProcessed) {

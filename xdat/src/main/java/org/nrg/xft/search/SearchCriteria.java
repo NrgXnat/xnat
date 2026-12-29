@@ -260,6 +260,21 @@ public class SearchCriteria implements SQLClause {
     }
 
     /**
+     * Sets a value to search for that is itself about to be stored, to find the row that already holds it. A save
+     * doubles each backslash, so the search has to as well.
+     *
+     * @param value The value as it was given to the item.
+     *
+     * @throws Exception When an error occurs.
+     */
+    public void setValueToStore(final Object value) throws Exception {
+        setValue(value);
+        if (value != null && !(value instanceof Date)) {
+            this.value = XftStringUtils.CleanForSQLValue(value.toString());
+        }
+    }
+
+    /**
      * Parse the value using the cleanedType to output the correct format for SQL/
      *
      * @return The SQL-formatted value.
@@ -572,11 +587,13 @@ public class SearchCriteria implements SQLClause {
             }
         }
 
-        final Boolean flag = DBAction.BOOLEAN.equalsIgnoreCase(getCleanedType()) ? toFlag(value) : null;
+        // The value's quotes are doubled for use in SQL text. A parameter is compared as it is, so it needs them single.
+        final Object parameter = value instanceof String text ? StringUtils.replace(text, "''", "'") : value;
+        final Boolean flag = DBAction.BOOLEAN.equalsIgnoreCase(getCleanedType()) ? toFlag(parameter) : null;
         // A boolean field is an integer column of ones and zeros, which PostgreSQL doesn't compare with a boolean.
         copy.value = flag != null
                      ? tracker.trackValue(flag ? 1 : 0, Types.INTEGER)
-                     : tracker.trackValue(value, DBAction.TypeParser(value, this.getCleanedType(), false));
+                     : tracker.trackValue(parameter, DBAction.TypeParser(parameter, this.getCleanedType(), false));
 
         return copy;
     }

@@ -52,6 +52,8 @@ import static org.mockito.Mockito.when;
 public class SaveMatchByValuesTest {
     private static final String PROJECT  = "arc:project";
     private static final String PIPELINE = PROJECT + "/pipelines/pipeline";
+    /** The search's value check refuses this, because it could be SQL. */
+    private static final String REFUSED  = "SELECT the scan, then convert it";
 
     private static PostgreSQLContainer<?> postgres;
     private static JdbcTemplate           jdbc;
@@ -163,6 +165,31 @@ public class SaveMatchByValuesTest {
         assertThat(pipelines()).isEqualTo(stored);
     }
 
+    @Test
+    public void quotesAndBackslashesMatch() throws Exception {
+        for (final String description : new String[]{"Converts the subject's scan", "Reads C:\\data\\new", "The subject's C:\\data", "Says ''done''"}) {
+            clearProjects();
+            save("A", "true", description);
+            final List<Map<String, Object>> stored = pipelines();
+            assertThat(stored).as(description).hasSize(1);
+
+            save("A", "true", description);
+            save("A", "true", description);
+
+            assertThat(pipelines()).as(description).isEqualTo(stored);
+        }
+    }
+
+    @Test
+    public void aValueTheSearchRefusesDoesNotMatchAnotherRow() throws Exception {
+        save("A");
+        final List<Map<String, Object>> stored = pipelines();
+
+        save("A", "true", REFUSED);
+
+        assertThat(pipelines()).hasSize(2).containsAll(stored);
+    }
+
     /** Every stored pipeline with the project it belongs to. A row that has lost its project is listed too. */
     private static List<Map<String, Object>> pipelines() {
         return jdbc.queryForList("SELECT p.id AS project, pp.dependent, d.* FROM arc_pipelinedata d LEFT JOIN arc_project_pipeline pp ON pp.arc_pipelinedata_id = d.arc_pipelinedata_id " +
@@ -175,11 +202,15 @@ public class SaveMatchByValuesTest {
     }
 
     private static void save(final String project, final String dependent) throws Exception {
+        save(project, dependent, "Converts a scan");
+    }
+
+    private static void save(final String project, final String dependent, final String description) throws Exception {
         final XFTItem item = XFTItem.NewItem(PROJECT, null);
         item.setProperty(PROJECT + "/id", project);
         item.setProperty(PIPELINE + "[0]/name", "convert");
         item.setProperty(PIPELINE + "[0]/displayText", "Convert");
-        item.setProperty(PIPELINE + "[0]/description", "Converts a scan");
+        item.setProperty(PIPELINE + "[0]/description", description);
         item.setProperty(PIPELINE + "[0]/stepId", "1");
         if (dependent != null) {
             item.setProperty(PIPELINE + "[0]/dependent", dependent);

@@ -16,6 +16,7 @@ import com.google.common.collect.Maps;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections.Predicate;
 import org.apache.commons.lang3.StringUtils;
+import org.nrg.xdat.exceptions.InvalidSearchException;
 import org.nrg.xdat.security.SecurityManager;
 import org.nrg.xdat.security.helpers.Permissions;
 import org.nrg.xdat.security.helpers.Users;
@@ -2404,8 +2405,12 @@ public class XFTItem extends GenericItemObject implements ItemI,Cloneable, Seria
 	                                search.add(c);
 	            			    }else{
 	                                SearchCriteria c = new SearchCriteria(field,v);
+	                                c.setValueToStore(v);
 	                                search.add(c);
 	            			    }
+	                        } catch (InvalidSearchException e) {
+	                            // Without this field the search could match, and the save change, a row with another value in it.
+	                            throw e;
 	                        } catch (Exception e) {
 	                            log.error("",e);
 	                        }
@@ -2491,10 +2496,13 @@ public class XFTItem extends GenericItemObject implements ItemI,Cloneable, Seria
 	                                    search.add(c);
 	            				    }else{
 	                    		        SearchCriteria c = new SearchCriteria();
-	                                    c.setValue(v);
+	                                    c.setValueToStore(v);
 	                                    c.setFieldWXMLPath(xmlPath);
 	                                    search.add(c);
 	            				    }
+	                            } catch (InvalidSearchException e) {
+	                                // Without this field the search could match, and the save change, a row with another value in it.
+	                                throw e;
 	                            } catch (Exception e) {
 	                                log.error("",e);
 	                            }

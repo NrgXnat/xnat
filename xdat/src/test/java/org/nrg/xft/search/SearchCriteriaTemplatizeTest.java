@@ -111,6 +111,14 @@ public class SearchCriteriaTemplatizeTest {
     }
 
     @Test
+    public void testQuotesInAParameterAreNotDoubled() throws Exception {
+        final SQLClause.ValueTracker tracker = new SQLClause.ValueTracker();
+        criterion("description", "string", "=", "the subject's scan").templatizeQuery(tracker);
+
+        assertThat(tracker.getValues().values().iterator().next().getValue()).isEqualTo("the subject's scan");
+    }
+
+    @Test
     public void testIsNotWithNotNullIsRefused() throws Exception {
         final SQLClause.ValueTracker tracker = new SQLClause.ValueTracker();
         for (final String[] form : new String[][]{{"IS NOT", "NOT NULL"}, {" is  not ", " not  null "}}) {

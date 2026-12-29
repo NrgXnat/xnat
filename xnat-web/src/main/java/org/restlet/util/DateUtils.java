@@ -29,17 +29,20 @@ package org.restlet.util;
 
 // Modified in December 2026 for XNAT. This is org.restlet.util.DateUtils from org.restlet:org.restlet:1.1.10 (sources
 // jar) without its shared cache of dates: the WeakHashMap can loop forever during concurrent requests, so each date is
-// copied instead. Nothing else in the class is changed.
+// copied instead. Class names that were written in full are imported. Nothing else in the class is changed.
 //
 // It replaces Restlet's own class only because WEB-INF/classes comes before WEB-INF/lib. Don't move it to a module
 // that is packaged as a jar in WEB-INF/lib: which of the two is loaded would then depend on the order of the jars.
 // Remove it when Restlet is upgraded.
 
+import java.text.DateFormat;
 import java.text.ParseException;
+import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.TimeZone;
 
 /**
@@ -263,12 +266,12 @@ public final class DateUtils {
             throw new IllegalArgumentException("Date is null");
         }
 
-        java.text.DateFormat formatter = null;
+        DateFormat formatter = null;
         if (FORMAT_RFC_3339.get(0).equals(format)) {
             formatter = new InternetDateFormat(TIMEZONE_GMT);
         } else {
-            formatter = new java.text.SimpleDateFormat(format,
-                    java.util.Locale.US);
+            formatter = new SimpleDateFormat(format,
+                    Locale.US);
             formatter.setTimeZone(TIMEZONE_GMT);
         }
 
@@ -296,13 +299,13 @@ public final class DateUtils {
         for (int i = 0; (result == null) && (i < formatsSize); i++) {
             format = formats.get(i);
 
-            java.text.DateFormat parser = null;
+            DateFormat parser = null;
 
             if (FORMAT_RFC_3339.get(0).equals(format)) {
                 parser = new InternetDateFormat(TIMEZONE_GMT);
             } else {
-                parser = new java.text.SimpleDateFormat(format,
-                        java.util.Locale.US);
+                parser = new SimpleDateFormat(format,
+                        Locale.US);
                 parser.setTimeZone(TIMEZONE_GMT);
             }
 

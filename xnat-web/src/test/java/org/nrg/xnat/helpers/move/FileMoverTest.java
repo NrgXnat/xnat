@@ -20,6 +20,7 @@ import org.nrg.action.ClientException;
 import org.nrg.framework.services.ContextService;
 import org.nrg.xdat.XDAT;
 import org.nrg.xdat.services.cache.UserDataCache;
+import org.nrg.xft.security.UserI;
 import org.nrg.xnat.helpers.resource.direct.ResourceModifierA;
 import org.nrg.xnat.helpers.uri.URIManager;
 import org.nrg.xnat.helpers.uri.archive.ResourceURII;
@@ -61,7 +62,7 @@ public class FileMoverTest {
         Files.write(_cached.toPath(), new byte[]{1});
 
         final UserDataCache cache = mock(UserDataCache.class);
-        when(cache.getUserDataCacheFile(isNull(org.nrg.xft.security.UserI.class), any(Path.class))).thenReturn(_cached);
+        when(cache.getUserDataCacheFile(isNull(UserI.class), any(Path.class))).thenReturn(_cached);
         final ContextService context = mock(ContextService.class);
         when(context.getBean(UserDataCache.class)).thenReturn(cache);
         _xdat = mockStatic(XDAT.class);

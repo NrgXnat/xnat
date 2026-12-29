@@ -172,7 +172,7 @@ public class TriageFileMover implements Mover {
 					Files.delete(path);
 				}
 			} catch (DirectoryNotEmptyException e) {
-				log.warn("Kept the quarantined folder {}: a file was added to it", path);
+				log.warn("Kept the quarantined folder {}: it isn't empty", path);
 			}
 		}
 	}

@@ -2035,7 +2035,7 @@ public class CatalogUtils {
         final Path tmpRootPath = tmpRoot.toAbsolutePath().normalize();
         for (Path parent = tmpAsFile.toPath().toAbsolutePath().normalize().getParent(); parent != null && parent.startsWith(tmpRootPath); parent = parent.getParent()) {
             if (Files.exists(parent) && !Files.isDirectory(parent)) {
-                throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "One of the files would be stored in a folder at the path of another: " + instance + ".");
+                throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "The file " + instance + " can't be stored: a folder in its path has the same path as another of the files.");
             }
         }
         Files.createDirectories(tmpAsFile.getParentFile().toPath());
@@ -2114,7 +2114,8 @@ public class CatalogUtils {
     /**
      * Stages a stored file, or the files in a stored directory, by copying them, without removing them. The staged
      * files are independent copies: nothing written to an original afterwards reaches the stored file. Only a
-     * directory's catalogable files are staged. Its other files, and any symbolic links, stay where they are.
+     * directory's catalogable files are staged. Its other files, and any symbolic links, stay where they are. The links
+     * are logged.
      *
      * @return Each staged copy, with the original it was copied from and what that original looked like.
      *
@@ -2135,10 +2136,15 @@ public class CatalogUtils {
             return copies;
         }
         final Path root = stored.toPath();
-        final List<Path> files;
+        final List<Path> contents;
         try (final Stream<Path> walk = Files.walk(root)) {
-            files = walk.filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && XNAT_CATALOGABLE_FILE_FILTER.accept(file.toFile())).collect(Collectors.toList());
+            contents = walk.collect(Collectors.toList());
         }
+        final List<Path> links = contents.stream().filter(Files::isSymbolicLink).collect(Collectors.toList());
+        if (!links.isEmpty()) {
+            log.warn("Didn't store {} symbolic link(s) in {}, which stay where they are: {}", links.size(), root, links);
+        }
+        final List<Path> files = contents.stream().filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && XNAT_CATALOGABLE_FILE_FILTER.accept(file.toFile())).collect(Collectors.toList());
         Files.createDirectories(tmpAsFile.toPath());
         for (final Path original : files) {
             final Path copy = tmpAsFile.toPath().resolve(root.relativize(original).toString());
@@ -2190,10 +2196,10 @@ public class CatalogUtils {
      * file or directory with any entry reported as a duplicate (not committed) is kept whole, so it can be stored again
      * with overwrite.
      * <p>
-     * Only the files that were copied are deleted, and each only if it is still the file that was copied: one that was
-     * replaced or changed since is kept. A stored directory's folders are then removed only once they are empty, so
-     * files added to it since, or files that weren't stored, are kept too. Failure to delete is logged, not thrown: the
-     * catalog is already committed.
+     * A file isn't deleted if it was replaced or changed after it was copied. A folder of a stored directory is removed
+     * only once everything in it is gone. Files that weren't stored, or that were added after the copy, are not removed,
+     * and so neither are the folders they are in. Failure to delete is logged, not thrown: the catalog is already
+     * committed.
      */
     static void deleteCommittedSources(final List<StagedEntry> staged, final List<String> duplicates) {
         final Set<String>                                skipped   = new HashSet<>(duplicates);
@@ -2238,14 +2244,14 @@ public class CatalogUtils {
         } catch (NoSuchFileException e) {
             return;
         } catch (IOException | UnsupportedOperationException e) {
-            log.warn("Committed {} to the catalog but couldn't delete the original: {}", original, e.getMessage());
+            log.warn("Committed {} to the catalog, but couldn't move it aside to delete it: {}", original, e.getMessage());
             return;
         }
         if (state.matches(claimed)) {
             try {
                 Files.delete(claimed);
             } catch (IOException e) {
-                log.warn("Committed {} to the catalog but couldn't delete the original, now at {}: {}", original, claimed, e.getMessage());
+                log.warn("Committed {} to the catalog, but couldn't delete it (left at {}): {}", original, claimed, e.getMessage());
             }
             return;
         }

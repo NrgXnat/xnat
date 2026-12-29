@@ -130,7 +130,9 @@ XNAT.app.listingState = XNAT.app.listingState || (function(){
     function write(tables){
         try {
             var state = window.history.state;
-            var merged = Object.assign({}, isObject(state) ? state : {});
+            // Another script keeps something in the entry that can't hold ours as well. Leave it alone.
+            if (state !== null && state !== undefined && !isObject(state)) return;
+            var merged = Object.assign({}, state);
             merged[STATE_KEY] = { username: window.username, tables: tables };
             window.history.replaceState(merged, '');
         }

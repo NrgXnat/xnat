@@ -1,0 +1,12 @@
+DateUtils.java in this folder is third-party source code. It is not covered by XNAT's own license.
+
+What it is:    org.restlet.util.DateUtils from Restlet 1.1.10 (org.restlet:org.restlet:1.1.10), modified for XNAT in
+               December 2026. A note in the file says what was changed.
+Copyright:     Copyright 2005-2008 Noelios Technologies.
+License here:  Common Development and Distribution License (CDDL), version 1.0.
+
+Restlet 1.1.10 is offered under the LGPL 3.0, the LGPL 2.1 or the CDDL 1.0, as the recipient chooses. For this copy
+the CDDL 1.0 is chosen. Its full text is at https://opensource.org/license/cddl-1-0.
+
+The original copyright and license notice is kept at the top of the file. The source of the modified file is this
+folder of the XNAT source repository, https://github.com/NrgXnat/xnat.

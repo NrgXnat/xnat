@@ -1452,6 +1452,10 @@ public class EventServiceIntegrationTest {
         deleteSubscriptionDuring(subscription.id(), () -> saveDelivery(subscription.id()));
     }
 
+    private static int backendId(final org.hibernate.Session session) {
+        return ((Number) session.createNativeQuery("SELECT pg_backend_pid()").getSingleResult()).intValue();
+    }
+
     private Long saveDelivery(final long subscriptionId) {
         final org.hibernate.Session session = sessionFactory.getCurrentSession();
         final SubscriptionDeliveryEntity delivery = new SubscriptionDeliveryEntity(session.get(SubscriptionEntity.class, subscriptionId), "SessionEvent : CREATED", mockUser.getLogin(), "ProjectId", null);
@@ -1462,23 +1466,28 @@ public class EventServiceIntegrationTest {
 
     /**
      * Deletes the subscription while another transaction has added rows for it. That transaction is held open until the
-     * delete is waiting for it, then committed. The delete must still succeed and remove the late rows with the rest.
+     * delete's own connection is waiting for it, then committed. The delete must still succeed and remove the late rows
+     * with the rest. A delete that finishes without waiting, or a transaction that is never released, fails the test.
      */
     private void deleteSubscriptionDuring(final long subscriptionId, final Runnable addRows) throws Exception {
         final TransactionTemplate      transaction = new TransactionTemplate(transactionManager);
         final AtomicReference<Integer> writer      = new AtomicReference<>();
+        final AtomicReference<Integer> deleter     = new AtomicReference<>();
         final CountDownLatch           inserted    = new CountDownLatch(1);
         final CountDownLatch           release     = new CountDownLatch(1);
         final CompletableFuture<Void> delivery = CompletableFuture.runAsync(() -> transaction.execute(status -> {
             final org.hibernate.Session session = sessionFactory.getCurrentSession();
             addRows.run();
             session.flush();
-            writer.set(((Number) session.createNativeQuery("SELECT pg_backend_pid()").getSingleResult()).intValue());
+            writer.set(backendId(session));
             inserted.countDown();
             try {
-                release.await(30, TimeUnit.SECONDS);
+                if (!release.await(60, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("The delivery's transaction was never released.");
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
             }
             return null;
         }));
@@ -1489,15 +1498,26 @@ public class EventServiceIntegrationTest {
             assertThat("Expected the delivery to insert its rows.", inserted.await(30, TimeUnit.SECONDS), is(true));
             delete = CompletableFuture.runAsync(() -> {
                 try {
-                    eventService.deleteSubscription(subscriptionId);
+                    // The delete joins this transaction, so it runs on the connection whose ID is taken here.
+                    transaction.execute(status -> {
+                        deleter.set(backendId(sessionFactory.getCurrentSession()));
+                        try {
+                            eventService.deleteSubscription(subscriptionId);
+                        } catch (Exception e) {
+                            throw new IllegalStateException(e);
+                        }
+                        return null;
+                    });
                 } catch (Throwable e) {
                     deleteFailure.set(e);
                 }
             });
-            // Wait until a connection, the delete's, is blocked by the delivery's own connection.
+            // Wait until the delete's connection is blocked by the delivery's.
             final JdbcTemplate jdbc = new JdbcTemplate(dataSource);
-            await().atMost(30, TimeUnit.SECONDS).until(() -> delete.isDone() ||
-                    jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND ? = ANY(pg_blocking_pids(pid))", Integer.class, writer.get()) > 0);
+            await().atMost(30, TimeUnit.SECONDS).until(() -> {
+                assertThat("Expected the delete to wait for the delivery, but it finished first. Its failure: " + deleteFailure.get(), delete.isDone(), is(false));
+                return deleter.get() != null && Boolean.TRUE.equals(jdbc.queryForObject("SELECT ? = ANY(pg_blocking_pids(?))", Boolean.class, writer.get(), deleter.get()));
+            });
         } finally {
             release.countDown();
         }

@@ -628,6 +628,72 @@ csrf:
             description: >
                 If enabled, this site will email the site admin whenever a CSRF attack is attempted
 
+uploadValidation:
+    kind: panel.form
+    name: uploadValidation
+    label: Upload Validation
+    method: POST
+    url: /xapi/uploadValidation
+    contentType: json
+    contents:
+        uploadValidationDescription:
+            tag: div.message
+            element:
+                style:
+                    marginBottom: 24px
+                html: >
+                    These settings control which files users can upload to resources. A refused file is not stored and
+                    the user is told why. They check file types only: they do not detect malware, which needs antivirus
+                    scanning on the server.
+        uploadValidationEnabled:
+            kind: panel.input.switchbox
+            name: uploadValidationEnabled
+            label: Validate Uploaded Files
+            onText: Enabled
+            offText: Disabled
+            description: >
+                If enabled, a file uploaded to a resource is accepted only if its extension and content type are allowed below.
+        allowedFileExtensions:
+            kind: panel.textarea.list
+            name: allowedFileExtensions
+            label: Allowed File Extensions
+            delim: ','
+            description: >
+                File extensions to accept, separated by commas (ex: "dcm, nii, pdf"). An entry can name a double
+                extension such as "nii.gz". A name ending in a part that is only digits, like the UID that names many
+                DICOM files, counts as having no extension.
+        allowedContentTypes:
+            kind: panel.textarea.list
+            name: allowedContentTypes
+            label: Allowed Content Types
+            delim: ','
+            description: >
+                Content types to accept, separated by commas (ex: "application/pdf, image/png"). This list is checked
+                against the type a client declares for a file and the type found by inspecting the file. An entry can
+                be "image/*" for every image type, or "*" for every type.
+        fileHeaderInspectionEnabled:
+            kind: panel.input.switchbox
+            name: fileHeaderInspectionEnabled
+            label: File Header Inspection
+            onText: Enabled
+            offText: Disabled
+            description: >
+                If enabled, each file's content is inspected and the file is refused if its content is a type that is
+                not allowed, whatever the file is called. Content of a type that can't be identified, as with many raw
+                imaging formats, is accepted.
+        filesWithoutExtension:
+            kind: panel.select.single
+            name: filesWithoutExtension
+            label: Files Without an Extension
+            options:
+                ALLOW: "Allow"
+                INSPECT: "Inspect"
+                DENY: "Deny"
+            description: >
+                When set to <b>Allow</b>, files without an extension are accepted, and their content is inspected if
+                file header inspection is enabled. When set to <b>Inspect</b>, their content is always inspected, even
+                if file header inspection is disabled. When set to <b>Deny</b>, they are refused.
+
 #securityServices:
 #    kind: panel.form
 #    name: securityServices
@@ -2809,6 +2875,7 @@ root:
                 ${userLoginsSessionControls}
                 ${passwords}
                 ${csrf}
+                ${uploadValidation}
 #                ${securityServices}
         emailServer:
             kind: tab

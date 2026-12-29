@@ -22,6 +22,7 @@ import org.nrg.xft.utils.SaveItemHelper;
 import org.nrg.xnat.exceptions.InvalidArchiveStructure;
 import org.nrg.xnat.helpers.resource.XnatResourceInfo;
 import org.nrg.xft.utils.zip.UnsafeArchiveException;
+import org.nrg.xnat.services.validation.UploadRejectedException;
 import org.nrg.xnat.restlet.util.FileWriterWrapperI;
 import org.nrg.xnat.utils.CatalogUtils;
 
@@ -126,7 +127,7 @@ public abstract class ResourceModifierA implements Serializable {
         boolean rejected = false;
         try {
             return new ArrayList<>(CatalogUtils.storeCatalogEntry(writers, filepath, (XnatResourcecatalog) abst, getProject(), extract, info, overwrite, ci));
-        } catch (final UnsafeArchiveException e) {
+        } catch (final UnsafeArchiveException | UploadRejectedException e) {
             // The upload was deliberately rejected, not a
             // genuine storage failure -- nothing was actually stored, so persisting/creating the resource below
             // would leave behind an empty catalog entry for an upload that never happened.

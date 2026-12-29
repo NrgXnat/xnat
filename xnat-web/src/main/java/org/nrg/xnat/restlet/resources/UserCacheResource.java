@@ -24,7 +24,11 @@ import org.nrg.xft.utils.zip.ZipI;
 import org.nrg.xft.utils.zip.ZipUtils;
 import org.nrg.xnat.helpers.FileWriterWrapper;
 import org.nrg.xnat.restlet.representations.ZipRepresentation;
+import org.nrg.xnat.restlet.util.FileWriterWrapperI;
+import org.nrg.xnat.services.validation.UploadRejectedException;
+import org.nrg.xnat.services.validation.UploadValidationService;
 import org.nrg.xnat.turbine.utils.ArcSpecManager;
+import org.nrg.xnat.utils.CatalogUtils;
 import org.restlet.Context;
 import org.restlet.data.MediaType;
 import org.restlet.data.Method;
@@ -37,7 +41,9 @@ import org.restlet.resource.Variant;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.zip.ZipOutputStream;
 
@@ -436,10 +442,14 @@ public class UserCacheResource extends SecureResource {
 			
 			ouf.getParentFile().mkdirs();
 			
-			(new FileWriterWrapper(this.getRequest().getEntity(),fileName)).write(ouf);
+			writeChecked(new FileWriterWrapper(this.getRequest().getEntity(),fileName), ouf);
 	        
 	        return true;
 			
+		} catch (UploadRejectedException e) {
+			this.getResponse().setStatus(e.getStatus(), e.getMessage());
+			log.warn("Upload rejected: {}", e.getMessage());
+			return false;
 		} catch (Exception e) {
 			this.getResponse().setStatus(Status.SERVER_ERROR_INTERNAL,e.getMessage());
 			log.error("", e);
@@ -503,13 +513,17 @@ public class UserCacheResource extends SecureResource {
 		        		}
 		        	}
 		        } 
-	        	fi.write(target);
+	        	writeChecked(new FileWriterWrapper(fi, fileName), target);
 			
 		    }
 			return true;
 
 		} catch (UnsafePathException e) {
 			throw e;
+		} catch (UploadRejectedException e) {
+			this.getResponse().setStatus(e.getStatus(), e.getMessage());
+			log.warn("Upload rejected: {}", e.getMessage());
+			return false;
 		} catch (Exception e) {
 			this.getResponse().setStatus(Status.SERVER_ERROR_INTERNAL,e.getMessage());
 			log.error("", e);
@@ -530,8 +544,35 @@ public class UserCacheResource extends SecureResource {
            zipper = new ZipUtils();
        }
 	
+	   // The archive is extracted to a staging folder and every file in it is checked by upload validation before
+	   // any of them is put in the cache folder, so a refused archive leaves the folder as it was.
+	   Path staging = null;
 	   try {
-	    	zipper.extract(is,dirString);
+	    	staging = Files.createTempDirectory(Path.of(dirString), CatalogUtils.XNAT_TMP_UPLOAD_PREFIX);
+	    	zipper.extract(is,staging.toString());
+	    	final Path root = staging;
+	    	final List<Path> extracted;
+	    	try (final java.util.stream.Stream<Path> paths = Files.walk(root)) {
+	    		extracted = paths.filter(path -> !path.equals(root)).sorted().toList();
+	    	}
+	    	for (final Path path : extracted) {
+	    		if (Files.isRegularFile(path)) {
+	    			validate(path.getFileName().toString(), null, path);
+	    		}
+	    	}
+	    	for (final Path path : extracted) {
+	    		final Path target = Path.of(dirString).resolve(staging.relativize(path));
+	    		if (Files.isDirectory(path)) {
+	    			Files.createDirectories(target);
+	    		} else {
+	    			Files.createDirectories(target.getParent());
+	    			Files.move(path, target, StandardCopyOption.REPLACE_EXISTING);
+	    		}
+	    	}
+	   } catch (UploadRejectedException e) {
+			this.getResponse().setStatus(e.getStatus(), "FILE:  " + fileName + " - " + e.getMessage());
+			log.warn("Upload rejected: {}", e.getMessage());
+			return false;
 	   } catch (UnsafeArchiveException e) {
 			// Surface the rejection reason specifically -- lumping it into the generic message below would hide a
 			// deliberate path-traversal rejection behind what looks like an ordinary corrupt-file error.
@@ -542,9 +583,35 @@ public class UserCacheResource extends SecureResource {
 			this.getResponse().setStatus(Status.CLIENT_ERROR_UNPROCESSABLE_ENTITY,"FILE:  " + fileName +
 							" - Archive file is corrupt or not a valid archive archive file type.");
 			return false;
+	   } finally {
+			if (staging != null) {
+				FileUtils.deleteQuietly(staging.toFile());
+			}
 	   }
 	   return true;
 		
+	}
+
+	/**
+	 * Writes an upload to a staging file beside its target, checks it with upload validation, and only then moves it
+	 * into place, so a refused file never appears in the cache.
+	 */
+	private static void writeChecked(final FileWriterWrapperI writer, final File target) throws Exception {
+		final File staged = new File(target.getParentFile(), CatalogUtils.XNAT_TMP_UPLOAD_PREFIX + UUID.randomUUID());
+		try {
+			writer.write(staged);
+			validate(target.getName(), writer.getContentType(), staged.toPath());
+			Files.move(staged.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+		} finally {
+			FileUtils.deleteQuietly(staged);
+		}
+	}
+
+	private static void validate(final String name, final String contentType, final Path file) throws UploadRejectedException {
+		final UploadValidationService validator = XDAT.getContextService().getBeanSafely(UploadValidationService.class);
+		if (validator != null) {
+			validator.validate(name, contentType, file);
+		}
 	}
 
 	private CompressionMethod getCompressionMethod(String fileName) {

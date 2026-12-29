@@ -28,4 +28,23 @@ public interface FileWriterWrapperI {
 
 	UPLOAD_TYPE getType();
 
+	/**
+	 * Gets the content type the client declared for this file, or null if it declared none.
+	 *
+	 * @return The declared content type, or null.
+	 */
+	default String getContentType() {
+		return null;
+	}
+
+	/**
+	 * Indicates whether this file was uploaded by reference: named by a path on the server rather than sent by the
+	 * client.
+	 *
+	 * @return Whether the file was uploaded by reference.
+	 */
+	default boolean isReference() {
+		return false;
+	}
+
 }

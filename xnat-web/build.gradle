@@ -277,6 +277,7 @@ dependencies {
     implementation libs.commons.lang3
     implementation libs.commons.pool2
     implementation libs.commons.compress
+    implementation libs.tika.core
 
     // --- HTTP / Logging / Misc ---
     implementation libs.httpcomponents.httpclient

@@ -151,6 +151,7 @@ spring-test-junit5 = "1.5.0"
 springockito = "1.0.5"
 swagger = "2.10.5"
 testcontainers = "1.21.4"
+tika = "3.3.3"
 tomcat-embed = "9.0.93"
 torque = "3.3"
 turbine = "2.3.3"
@@ -404,6 +405,7 @@ springfox-swagger-ui = { group = "io.springfox", name = "springfox-swagger-ui", 
 springfox-swagger2 = { group = "io.springfox", name = "springfox-swagger2", version.ref = "swagger" }
 swinglabs-wizard = { group = "org.swinglabs", name = "wizard", version.ref = "wizard" }
 thedeanda-lorem = { group = "com.thedeanda", name = "lorem", version.ref = "lorem" }
+tika-core = { group = "org.apache.tika", name = "tika-core", version.ref = "tika" }
 toedter-jcalendar = { group = "com.toedter", name = "jcalendar", version.ref = "jcalendar" }
 testcontainers-junit-jupiter = { group = "org.testcontainers", name = "junit-jupiter", version.ref = "testcontainers" }
 testcontainers-postgresql = { group = "org.testcontainers", name = "postgresql", version.ref = "testcontainers" }

@@ -71,6 +71,11 @@ public class StoredFile implements FileWriterWrapperI, Serializable {
 	}
 
 	@Override
+	public boolean isReference() {
+		return isReference;
+	}
+
+	@Override
 	public void delete() {
 		if(stored.exists()) {
             FileUtils.deleteQuietly(stored);

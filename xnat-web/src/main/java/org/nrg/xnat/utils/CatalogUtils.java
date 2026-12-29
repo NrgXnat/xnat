@@ -2149,8 +2149,18 @@ public class CatalogUtils {
     }
 
     private static StagedSource copyOne(final StoredFile storedFile, final Path original, final Path copy) throws IOException, ClientException {
+        return copyOne(storedFile, original, copy, (from, to) -> Files.copy(from, to, StandardCopyOption.COPY_ATTRIBUTES));
+    }
+
+    /** Copies a file. A test can pass a copier that changes the original while it is being copied. */
+    @FunctionalInterface
+    interface FileCopier {
+        void copy(Path from, Path to) throws IOException;
+    }
+
+    static StagedSource copyOne(final StoredFile storedFile, final Path original, final Path copy, final FileCopier copier) throws IOException, ClientException {
         final SourceState before = SourceState.of(original);
-        Files.copy(original, copy, StandardCopyOption.COPY_ATTRIBUTES);
+        copier.copy(original, copy);
         if (!before.matches(original)) {
             throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "A file changed while it was being stored. Try again.");
         }
@@ -2249,11 +2259,11 @@ public class CatalogUtils {
         }
     }
 
-    /** Deletes the folders under and including a stored directory that are empty, deepest first. */
+    /** Deletes the folders under and including a stored directory that are empty, deepest first. Links are kept. */
     private static void deleteEmptyFolders(final Path root) {
         final List<Path> folders;
         try (final Stream<Path> walk = Files.walk(root)) {
-            folders = walk.filter(Files::isDirectory).sorted(Comparator.reverseOrder()).collect(Collectors.toList());
+            folders = walk.filter(folder -> Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)).sorted(Comparator.reverseOrder()).collect(Collectors.toList());
         } catch (IOException e) {
             log.warn("Couldn't list the folders of {} to delete them: {}", root, e.getMessage());
             return;

@@ -275,6 +275,40 @@ public class TestCatalogUtilsStaging {
     }
 
     @Test
+    public void aLinkToAFolderInAStoredDirectoryIsKept() throws Exception {
+        final File outside = temporaryFolder.newFolder("outside");
+        final File kept    = write(new File(outside, "kept.txt"), "OUTSIDE");
+        final File empty   = temporaryFolder.newFolder("empty");
+        final File dir     = new File(sourceDir, "dir");
+        final File file    = write(new File(dir, "sub/a.txt"), "A");
+        final Path link    = Files.createSymbolicLink(dir.toPath().resolve("link"), outside.toPath());
+        final Path toEmpty = Files.createSymbolicLink(dir.toPath().resolve("sub/link"), empty.toPath());
+
+        final List<CatalogUtils.StagedEntry> staged = stage(new StoredFile(dir, false, null, true));
+
+        assertThat(staged).extracting(CatalogUtils.StagedEntry::instance).containsExactly("dir/sub/a.txt");
+        CatalogUtils.deleteCommittedSources(staged, Collections.emptyList());
+        assertThat(file).doesNotExist();
+        assertThat(Files.isSymbolicLink(link)).isTrue();
+        assertThat(Files.isSymbolicLink(toEmpty)).isTrue();
+        assertThat(kept).hasContent("OUTSIDE");
+        assertThat(empty).exists();
+    }
+
+    @Test
+    public void aFileThatChangesWhileItIsCopiedIsRefusedAndKept() throws Exception {
+        final File original = write(new File(sourceDir, "tmp.txt"), "BEFORE");
+        final Path copy     = tmpRoot.resolve("tmp.txt");
+
+        assertThatThrownBy(() -> CatalogUtils.copyOne(new StoredFile(original, false), original.toPath(), copy, (from, to) -> {
+            Files.copy(from, to);
+            Files.writeString(from, "CHANGED DURING THE COPY", StandardCharsets.UTF_8);
+        })).isInstanceOfSatisfying(ClientException.class, e -> assertThat(e.getStatus().getCode()).isEqualTo(409));
+
+        assertThat(original).exists().hasContent("CHANGED DURING THE COPY");
+    }
+
+    @Test
     public void aLinkIsRefused() throws Exception {
         final File outside = write(temporaryFolder.newFile("outside.txt"), "OUTSIDE");
         final Path link    = Files.createSymbolicLink(sourceDir.toPath().resolve("link.txt"), outside.toPath());

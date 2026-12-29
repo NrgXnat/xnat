@@ -44,6 +44,7 @@ import org.restlet.data.Status;
 import org.nrg.xft.utils.fileExtraction.FileExtractor;
 import org.nrg.xft.utils.zip.ZipUtils;
 import org.nrg.xnat.exceptions.ResourceBusyException;
+import org.nrg.xnat.helpers.file.StoredFile;
 import org.nrg.xnat.helpers.resource.XnatResourceInfo;
 import org.nrg.xnat.helpers.resource.XnatResourceInfoMap;
 import org.nrg.xnat.presentation.ChangeSummaryBuilderA;
@@ -65,12 +66,16 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
@@ -81,6 +86,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -1916,14 +1922,46 @@ public class CatalogUtils {
         final Path tmpRoot = createTmpRoot(catFile.getParentFile().toPath());
         try {
             final List<StagedEntry> staged = stageUploads(fileWriters, destination, extract, tmpRoot);
-            return commitStagedEntries(staged, catFile, catResource, proj, overwrite, info, ci);
+            final List<String> duplicates = commitStagedEntries(staged, catFile, catResource, proj, overwrite, info, ci);
+            deleteCommittedSources(staged, duplicates);
+            return duplicates;
         } finally {
             deleteQuietly(tmpRoot.toFile());
         }
     }
 
-    /** A tmp-staged file paired with its pre-computed catalog metadata. */
-    private record StagedEntry(Path tmpFile, String instance, CatalogEntryAttributes attrs) {}
+    /**
+     * A tmp-staged file paired with its pre-computed catalog metadata. {@code source} is set when the staged file was
+     * copied from a stored file that the writer would normally have moved: that file is deleted only after the
+     * catalog commit succeeded, and only if it hasn't changed since it was copied (see
+     * {@link #deleteCommittedSources(List, List)}).
+     */
+    record StagedEntry(Path tmpFile, String instance, CatalogEntryAttributes attrs, StagedSource source) {}
+
+    /**
+     * The original of a staged copy: the stored file or directory it came from, the file that was copied and what that
+     * file looked like when it was copied.
+     */
+    record StagedSource(StoredFile stored, Path original, SourceState state) {}
+
+    /**
+     * What a file looked like when it was copied: its identity on the file system (where the file system gives one),
+     * its size and when it was last modified. A file that was replaced, or changed in place, no longer matches.
+     */
+    record SourceState(Object fileKey, long size, FileTime lastModified) {
+        static SourceState of(final Path file) throws IOException {
+            final BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class);
+            return new SourceState(attributes.fileKey(), attributes.size(), attributes.lastModifiedTime());
+        }
+
+        boolean matches(final Path file) {
+            try {
+                return equals(of(file));
+            } catch (IOException e) {
+                return false;
+            }
+        }
+    }
 
     /**
      * Non-blocking lock probe to fail fast before any upload bytes are consumed.
@@ -1951,7 +1989,7 @@ public class CatalogUtils {
     }
 
     /** Phase 1: write uploads to tmpRoot and pre-compute catalog metadata. No catalog read, no locks. */
-    private static List<StagedEntry> stageUploads(final List<? extends FileWriterWrapperI> fileWriters,
+    static List<StagedEntry> stageUploads(final List<? extends FileWriterWrapperI> fileWriters,
                                                   final String destination,
                                                   final boolean extract,
                                                   final Path tmpRoot) throws Exception {
@@ -1978,7 +2016,7 @@ public class CatalogUtils {
             if (file.isDirectory() || !XNAT_CATALOGABLE_FILE_FILTER.accept(file)) {
                 continue;
             }
-            staged.add(stageOne(file.toPath(), relativeAsInstance(archiveSub.toFile(), file)));
+            staged.add(stageOne(file.toPath(), relativeAsInstance(archiveSub.toFile(), file), null));
         }
     }
 
@@ -1989,16 +2027,41 @@ public class CatalogUtils {
                                   final List<StagedEntry> staged) throws Exception {
         final String instance = containedInstance(resolveInstance(fileWriter.getNestedPath(), destination, filename));
         final File tmpAsFile = stagingFile(tmpRoot, instance);
+        if (tmpAsFile.exists()) {
+            // Two of the files would be stored at the same path, e.g. files of the same name from different folders
+            // when the destination keeps only the file name. Storing both would lose one of them.
+            throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "More than one of the files would be stored as " + instance + ".");
+        }
+        final Path tmpRootPath = tmpRoot.toAbsolutePath().normalize();
+        for (Path parent = tmpAsFile.toPath().toAbsolutePath().normalize().getParent(); parent != null && parent.startsWith(tmpRootPath); parent = parent.getParent()) {
+            if (Files.exists(parent) && !Files.isDirectory(parent)) {
+                throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "The file " + instance + " can't be stored: a folder in its path has the same path as another of the files.");
+            }
+        }
         Files.createDirectories(tmpAsFile.getParentFile().toPath());
-        fileWriter.write(tmpAsFile);
+        if (fileWriter instanceof StoredFile storedFile && storedFile.consumesSource()) {
+            // Don't let staging consume a stored file (e.g. a quarantined file being approved): if the commit then
+            // finds a duplicate, fails or can't get the lock, the staged copy is discarded and the original must
+            // still be there. The original is deleted after a successful commit instead.
+            final Map<Path, StagedSource> copies = stageCopyOf(storedFile, tmpAsFile);
+            for (final Map.Entry<Path, StagedSource> copy : copies.entrySet()) {
+                if (copy.getKey().equals(tmpAsFile.toPath())) {
+                    staged.add(stageOne(copy.getKey(), instance, copy.getValue()));
+                } else {
+                    staged.add(stageOne(copy.getKey(), instance + "/" + relativeAsInstance(tmpAsFile, copy.getKey().toFile()), copy.getValue()));
+                }
+            }
+            return;
+        }
 
+        fileWriter.write(tmpAsFile);
         if (tmpAsFile.isDirectory()) {
             // StoredFile (used by FileMover) may write a directory tree, not a single file.
             for (final File file : listFiles(tmpAsFile, XNAT_CATALOGABLE_FILE_FILTER, DirectoryFileFilter.DIRECTORY)) {
-                staged.add(stageOne(file.toPath(), instance + "/" + relativeAsInstance(tmpAsFile, file)));
+                staged.add(stageOne(file.toPath(), instance + "/" + relativeAsInstance(tmpAsFile, file), null));
             }
         } else {
-            staged.add(stageOne(tmpAsFile.toPath(), instance));
+            staged.add(stageOne(tmpAsFile.toPath(), instance, null));
         }
     }
 
@@ -2049,6 +2112,68 @@ public class CatalogUtils {
     }
 
     /**
+     * Stages a stored file, or the files in a stored directory, by copying them, without removing them. The staged
+     * files are independent copies: nothing written to an original afterwards reaches the stored file. Only a
+     * directory's catalogable files are staged. Its other files, and any symbolic links, stay where they are. The links
+     * are logged.
+     *
+     * @return Each staged copy, with the original it was copied from and what that original looked like.
+     *
+     * @throws ClientException With status 409 when an original changed while it was being copied, or 400 when the
+     *                         stored file is itself a symbolic link.
+     */
+    private static Map<Path, StagedSource> stageCopyOf(final StoredFile storedFile, final File tmpAsFile) throws IOException, ClientException {
+        final File stored = storedFile.getStored();
+        if (!stored.exists()) {
+            throw new FileNotFoundException(stored.getAbsolutePath());
+        }
+        if (Files.isSymbolicLink(stored.toPath())) {
+            throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST, "The file " + stored.getName() + " is a link, not a file, so it can't be stored.");
+        }
+        final Map<Path, StagedSource> copies = new LinkedHashMap<>();
+        if (!stored.isDirectory()) {
+            copies.put(tmpAsFile.toPath(), copyOne(storedFile, stored.toPath(), tmpAsFile.toPath()));
+            return copies;
+        }
+        final Path root = stored.toPath();
+        final List<Path> contents;
+        try (final Stream<Path> walk = Files.walk(root)) {
+            contents = walk.collect(Collectors.toList());
+        }
+        final List<Path> links = contents.stream().filter(Files::isSymbolicLink).collect(Collectors.toList());
+        if (!links.isEmpty()) {
+            log.warn("Didn't store {} symbolic link(s) in {}, which stay where they are: {}", links.size(), root, links);
+        }
+        final List<Path> files = contents.stream().filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && XNAT_CATALOGABLE_FILE_FILTER.accept(file.toFile())).collect(Collectors.toList());
+        Files.createDirectories(tmpAsFile.toPath());
+        for (final Path original : files) {
+            final Path copy = tmpAsFile.toPath().resolve(root.relativize(original).toString());
+            Files.createDirectories(copy.getParent());
+            copies.put(copy, copyOne(storedFile, original, copy));
+        }
+        return copies;
+    }
+
+    private static StagedSource copyOne(final StoredFile storedFile, final Path original, final Path copy) throws IOException, ClientException {
+        return copyOne(storedFile, original, copy, (from, to) -> Files.copy(from, to, StandardCopyOption.COPY_ATTRIBUTES));
+    }
+
+    /** Copies a file. A test can pass a copier that changes the original while it is being copied. */
+    @FunctionalInterface
+    interface FileCopier {
+        void copy(Path from, Path to) throws IOException;
+    }
+
+    static StagedSource copyOne(final StoredFile storedFile, final Path original, final Path copy, final FileCopier copier) throws IOException, ClientException {
+        final SourceState before = SourceState.of(original);
+        copier.copy(original, copy);
+        if (!before.matches(original)) {
+            throw new ClientException(Status.CLIENT_ERROR_CONFLICT, "A file changed while it was being stored. Try again.");
+        }
+        return new StagedSource(storedFile, original, before);
+    }
+
+    /**
      * Checks that each of the paths leads to a place inside the folder, following any links already in it.
      *
      * @param folder    The resource's folder.
@@ -2062,6 +2187,100 @@ public class CatalogUtils {
                 FileUtils.resolveWithin(folder, instance);
             } catch (UnsafePathException | InvalidPathException e) {
                 throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST, OUTSIDE_RESOURCE_FOLDER);
+            }
+        }
+    }
+
+    /**
+     * Deletes the originals of the files that were staged by copying, once their entries have been committed. A stored
+     * file or directory with any entry reported as a duplicate (not committed) is kept whole, so it can be stored again
+     * with overwrite.
+     * <p>
+     * A file isn't deleted if it was replaced or changed after it was copied. A folder of a stored directory is removed
+     * only once everything in it is gone. Files that weren't stored, or that were added after the copy, are not removed,
+     * and so neither are the folders they are in. Failure to delete is logged, not thrown: the catalog is already
+     * committed.
+     */
+    static void deleteCommittedSources(final List<StagedEntry> staged, final List<String> duplicates) {
+        final Set<String>                                skipped   = new HashSet<>(duplicates);
+        final Map<StoredFile, Boolean>                   committed = new LinkedHashMap<>();
+        final Map<StoredFile, List<StagedSource>>        originals = new LinkedHashMap<>();
+        for (final StagedEntry entry : staged) {
+            if (entry.source() != null) {
+                committed.merge(entry.source().stored(), !skipped.contains(entry.instance()), Boolean::logicalAnd);
+                originals.computeIfAbsent(entry.source().stored(), key -> new ArrayList<>()).add(entry.source());
+            }
+        }
+        committed.forEach((stored, allCommitted) -> {
+            if (!allCommitted) {
+                return;
+            }
+            for (final StagedSource source : originals.get(stored)) {
+                deleteIfUnchanged(source.original(), source.state());
+            }
+            if (stored.getStored().isDirectory()) {
+                deleteEmptyFolders(stored.getStored().toPath());
+            }
+        });
+    }
+
+    /**
+     * Deletes a file if it is still the file that was copied. A file that has changed is left alone. Otherwise it is
+     * renamed to a name of its own and checked again, so a file put in its place at any point is never deleted; when
+     * the renamed file turns out to be a different one after all, it is renamed back.
+     */
+    private static void deleteIfUnchanged(final Path original, final SourceState state) {
+        if (!Files.exists(original, LinkOption.NOFOLLOW_LINKS)) {
+            return;
+        }
+        if (!state.matches(original)) {
+            log.warn("Kept {}: it was replaced or changed after it was copied to the catalog", original);
+            return;
+        }
+        // The name doesn't include the original's, which can already be as long as the file system allows.
+        final Path claimed = original.resolveSibling(".xnat-delete-" + UUID.randomUUID());
+        try {
+            Files.move(original, claimed, StandardCopyOption.ATOMIC_MOVE);
+        } catch (NoSuchFileException e) {
+            return;
+        } catch (IOException | UnsupportedOperationException e) {
+            log.warn("Committed {} to the catalog, but couldn't move it aside to delete it: {}", original, e.getMessage());
+            return;
+        }
+        if (state.matches(claimed)) {
+            try {
+                Files.delete(claimed);
+            } catch (IOException e) {
+                log.warn("Committed {} to the catalog, but couldn't delete it (left at {}): {}", original, claimed, e.getMessage());
+            }
+            return;
+        }
+        log.warn("Kept {}: it was replaced or changed after it was copied to the catalog", original);
+        try {
+            Files.move(claimed, original);
+        } catch (FileAlreadyExistsException e) {
+            log.warn("Couldn't put {} back because another file is there now; it was left at {}", original, claimed);
+        } catch (IOException e) {
+            log.warn("Couldn't put {} back; it was left at {}: {}", original, claimed, e.getMessage());
+        }
+    }
+
+    /** Deletes the folders under and including a stored directory that are empty, deepest first. Links are kept. */
+    private static void deleteEmptyFolders(final Path root) {
+        final List<Path> folders;
+        try (final Stream<Path> walk = Files.walk(root)) {
+            folders = walk.filter(folder -> Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)).sorted(Comparator.reverseOrder()).collect(Collectors.toList());
+        } catch (IOException e) {
+            log.warn("Couldn't list the folders of {} to delete them: {}", root, e.getMessage());
+            return;
+        }
+        for (final Path folder : folders) {
+            try {
+                Files.deleteIfExists(folder);
+            } catch (DirectoryNotEmptyException ignored) {
+                // Something that wasn't stored is still in it.
+            } catch (IOException e) {
+                log.warn("Couldn't delete the folder {}: {}", folder, e.getMessage());
             }
         }
     }
@@ -2080,7 +2299,7 @@ public class CatalogUtils {
         return FileUtils.RelativizePath(parent, child).replace('\\', '/');
     }
 
-    private static StagedEntry stageOne(final Path tmpFile, final String instance) throws IOException {
+    private static StagedEntry stageOne(final Path tmpFile, final String instance, final StagedSource source) throws IOException {
         final File f = tmpFile.toFile();
         String md5 = null;
         try {
@@ -2093,7 +2312,7 @@ public class CatalogUtils {
         }
         final CatalogEntryAttributes attrs = new CatalogEntryAttributes(
                 instance, f.getName(), f.length(), new Date(f.lastModified()), md5, null, null);
-        return new StagedEntry(tmpFile, instance, attrs);
+        return new StagedEntry(tmpFile, instance, attrs, source);
     }
 
     /**

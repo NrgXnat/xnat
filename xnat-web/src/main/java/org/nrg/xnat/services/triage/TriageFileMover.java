@@ -25,12 +25,17 @@ import org.springframework.stereotype.Service;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 /**
@@ -79,6 +84,7 @@ public class TriageFileMover implements Mover {
 		final String type     = (String) dest.getProps().get(URIManager.TYPE);
 		final String filePath = getDestinationPath(dest, label, type);
 
+		// The last addFile() argument is "extract": approving a quarantined file stores it as it is, overwrite or not.
 		final List<String> duplicates;
 		if (srcF.isDirectory()) {
 			duplicates = buildResourceModifier(user, dest, overwrite, type, ci).addFile(
@@ -87,7 +93,7 @@ public class TriageFileMover implements Mover {
 					type,
 					filePath,
 					this.buildResourceInfo(user, params, ci),
-					overwrite);
+					false);
 			if (duplicates.isEmpty()) {
 				cleanup(srcF);
 			}
@@ -98,7 +104,7 @@ public class TriageFileMover implements Mover {
 					type,
 					filePath,
 					this.buildResourceInfo(user,params,ci),
-					overwrite);
+					false);
 		}
 		XDAT.triggerXftItemEvent(dest.getProject(), XftItemEventI.UPDATE);
 		return duplicates;
@@ -140,10 +146,35 @@ public class TriageFileMover implements Mover {
 		throw new ClientException(Status.CLIENT_ERROR_BAD_REQUEST, "The destination path is not valid.");
 	}
 
+	/**
+	 * Removes what is left of a quarantined folder once its files are stored: the manifest and the empty folders. The
+	 * stored files are already gone by then. Any other file, such as one that was changed or added while the folder was
+	 * being approved, wasn't stored, so it is kept, with the manifest.
+	 */
 	@Override
 	public void cleanup(File srcF) throws IOException {
-		//cleanup the triage resource.
-		FileUtils.MoveToCache(srcF.getName().endsWith("files") ? srcF.getParentFile() : srcF);
+		final Path       folder = (srcF.getName().endsWith("files") ? srcF.getParentFile() : srcF).toPath();
+		final List<Path> contents;
+		try (final Stream<Path> walk = Files.walk(folder)) {
+			contents = walk.sorted(Comparator.reverseOrder()).collect(Collectors.toList());
+		}
+		final List<Path> files = contents.stream().filter(path -> !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)).collect(Collectors.toList());
+		if (files.stream().anyMatch(path -> !MANIFEST.equals(path.getFileName().toString()))) {
+			log.warn("Kept the quarantined folder {}: it still has files that weren't stored", folder);
+			return;
+		}
+		for (final Path manifest : files) {
+			FileUtils.MoveToCache(manifest.toFile());
+		}
+		for (final Path path : contents) {
+			try {
+				if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+					Files.delete(path);
+				}
+			} catch (DirectoryNotEmptyException e) {
+				log.warn("Kept the quarantined folder {}: it isn't empty", path);
+			}
+		}
 	}
 
     /* (non-Javadoc)

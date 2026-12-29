@@ -145,6 +145,30 @@ public class TriageFileMoverTest {
     }
 
     @Test
+    public void approvingAFolderRemovesItsManifestAndEmptyFolders() throws Exception {
+        write("triage", "projects", "PROJECT", "resources", "1700000000000", "files", ".manifest");
+        Files.createDirectories(_upload.getParentFile().toPath().resolve("sub"));
+        Files.delete(_upload.toPath());
+
+        new TriageFileMover().cleanup(_upload.getParentFile());
+
+        assertThat(_upload.getParentFile().getParentFile()).doesNotExist();
+        assertThat(_upload.getParentFile().getParentFile().getParentFile()).exists();
+    }
+
+    @Test
+    public void approvingAFolderKeepsFilesThatWereNotStored() throws Exception {
+        final File manifest = write("triage", "projects", "PROJECT", "resources", "1700000000000", "files", ".manifest");
+        final File added    = write("triage", "projects", "PROJECT", "resources", "1700000000000", "files", "sub", "added.dcm");
+        Files.delete(_upload.toPath());
+
+        new TriageFileMover().cleanup(_upload.getParentFile());
+
+        assertThat(added).exists();
+        assertThat(manifest).exists();
+    }
+
+    @Test
     public void aMoveInsideTheResourceGoesAhead() throws Exception {
         final ResourceModifierA   modifier = mock(ResourceModifierA.class);
         final TriageFileMover     mover    = moverAddingWith(modifier);
@@ -159,6 +183,29 @@ public class TriageFileMoverTest {
         verify(modifier).addFile(anyList(), eq("DICOM"), isNull(), isNull(), isNull(), eq(false));
         verify(modifier).addFile(anyList(), isNull(), isNull(), isNull(), isNull(), eq(false));
         verify(modifier).addFile(anyList(), eq("DICOM"), eq("out"), isNull(), isNull(), eq(false));
+    }
+
+    @Test
+    public void approvingWithOverwriteStoresAFileAsItIs() throws Exception {
+        final ResourceModifierA   modifier = mock(ResourceModifierA.class);
+        final TriageFileMover     mover    = moverAddingWith(modifier);
+        final URIManager.DataURIA src      = UriParserUtils.parseURI("/services/triage/projects/PROJECT/resources/1700000000000/files/scan.dcm");
+
+        mover.move(null, 1, true, ArrayListMultimap.create(), src, destination("DICOM", "/"), null);
+
+        // The last argument is "extract": overwrite must not turn it on.
+        verify(modifier).addFile(anyList(), eq("DICOM"), isNull(), isNull(), isNull(), eq(false));
+    }
+
+    @Test
+    public void approvingAFolderWithOverwriteStoresItsFilesAsTheyAre() throws Exception {
+        final ResourceModifierA   modifier = mock(ResourceModifierA.class);
+        final TriageFileMover     mover    = moverAddingWith(modifier);
+        final URIManager.DataURIA src      = UriParserUtils.parseURI("/services/triage/projects/PROJECT/resources/1700000000000/files");
+
+        mover.move(null, 1, true, ArrayListMultimap.create(), src, destination("DICOM", "/"), null);
+
+        verify(modifier).addFile(anyList(), eq("DICOM"), isNull(), isNull(), isNull(), eq(false));
     }
 
     @Test

@@ -155,9 +155,15 @@ XNAT.app.pResources={
 		var valid=true;
 		
 		var props=new Object();
+		var quarantined=$("#pResource\\.triage").is(":checked");
 		
 		//iterate over the fields in the form
 		$(".pResourceField").each(function(){
+			if(quarantined && $(this).attr('data-prop-name')=="subdir"){
+				// The field is hidden when Force Quarantine is on. What was typed in it before isn't checked or stored.
+				props.subdir="";
+				return;
+			}
 			var tmpValue=$(this).val();
 			if($(this).attr('required')=='required' && tmpValue==""){
 				if($(this).attr('data-required-msg'))
@@ -200,11 +206,6 @@ XNAT.app.pResources={
 			}
 		});
 		
-		if(props.triage && props.subdir){
-			// The field is hidden when Force Quarantine is on, so don't store what was typed before.
-			props.subdir="";
-		}
-
 		if(valid){
 			var folderError=this.folderError(props);
 			if(folderError){

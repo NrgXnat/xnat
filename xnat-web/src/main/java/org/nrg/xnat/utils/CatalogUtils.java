@@ -49,6 +49,8 @@ import org.nrg.xnat.helpers.resource.XnatResourceInfoMap;
 import org.nrg.xnat.presentation.ChangeSummaryBuilderA;
 import org.nrg.xnat.restlet.util.FileWriterWrapperI;
 import org.nrg.xnat.services.archive.RemoteFilesService;
+import org.nrg.xnat.services.validation.UploadRejectedException;
+import org.nrg.xnat.services.validation.UploadValidationService;
 import org.nrg.xnat.turbine.utils.ArchivableItem;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -1915,7 +1917,7 @@ public class CatalogUtils {
         // tmp root MUST live under the catalog folder so ATOMIC_MOVE stays on the same mount.
         final Path tmpRoot = createTmpRoot(catFile.getParentFile().toPath());
         try {
-            final List<StagedEntry> staged = stageUploads(fileWriters, destination, extract, tmpRoot);
+            final List<StagedEntry> staged = stageUploads(fileWriters, destination, extract, tmpRoot, XDAT.getContextService().getBeanSafely(UploadValidationService.class));
             return commitStagedEntries(staged, catFile, catResource, proj, overwrite, info, ci);
         } finally {
             deleteQuietly(tmpRoot.toFile());
@@ -1923,7 +1925,7 @@ public class CatalogUtils {
     }
 
     /** A tmp-staged file paired with its pre-computed catalog metadata. */
-    private record StagedEntry(Path tmpFile, String instance, CatalogEntryAttributes attrs) {}
+    record StagedEntry(Path tmpFile, String instance, CatalogEntryAttributes attrs) {}
 
     /**
      * Non-blocking lock probe to fail fast before any upload bytes are consumed.
@@ -1950,18 +1952,24 @@ public class CatalogUtils {
         return Files.createTempDirectory(destinationDir, XNAT_TMP_UPLOAD_PREFIX);
     }
 
-    /** Phase 1: write uploads to tmpRoot and pre-compute catalog metadata. No catalog read, no locks. */
-    private static List<StagedEntry> stageUploads(final List<? extends FileWriterWrapperI> fileWriters,
-                                                  final String destination,
-                                                  final boolean extract,
-                                                  final Path tmpRoot) throws Exception {
+    /**
+     * Phase 1: write uploads to tmpRoot and pre-compute catalog metadata. No catalog read, no locks. Files uploaded by
+     * reference aren't checked by upload validation: they come from folders on the server, often processing outputs,
+     * not from the client, and only users who may read those folders can name them.
+     */
+    static List<StagedEntry> stageUploads(final List<? extends FileWriterWrapperI> fileWriters,
+                                          final String destination,
+                                          final boolean extract,
+                                          final Path tmpRoot,
+                                          final UploadValidationService validator) throws Exception {
         final List<StagedEntry> staged = new ArrayList<>();
         for (final FileWriterWrapperI fileWriter : fileWriters) {
-            final String filename = FilenameUtils.getName(fileWriter.getName());
+            final String                  filename = FilenameUtils.getName(fileWriter.getName());
+            final UploadValidationService check    = fileWriter.isReference() ? null : validator;
             if (extract && ZipUtils.isCompressedFile(filename)) {
-                stageArchive(fileWriter, filename, tmpRoot, staged);
+                stageArchive(fileWriter, filename, tmpRoot, staged, check);
             } else {
-                stageFile(fileWriter, filename, destination, tmpRoot, staged);
+                stageFile(fileWriter, filename, destination, tmpRoot, staged, check);
             }
         }
         return staged;
@@ -1970,7 +1978,8 @@ public class CatalogUtils {
     private static void stageArchive(final FileWriterWrapperI fileWriter,
                                      final String filename,
                                      final Path tmpRoot,
-                                     final List<StagedEntry> staged) throws IOException {
+                                     final List<StagedEntry> staged,
+                                     final UploadValidationService validator) throws IOException, UploadRejectedException {
         final Path archiveSub = Files.createTempDirectory(tmpRoot, "archive-");
         final List<File> extracted = new FileExtractor().extract(
                 filename, fileWriter.getInputStream(), archiveSub, XNAT_CATALOGABLE_FILE_FILTER);
@@ -1978,7 +1987,9 @@ public class CatalogUtils {
             if (file.isDirectory() || !XNAT_CATALOGABLE_FILE_FILTER.accept(file)) {
                 continue;
             }
-            staged.add(stageOne(file.toPath(), relativeAsInstance(archiveSub.toFile(), file)));
+            final String instance = relativeAsInstance(archiveSub.toFile(), file);
+            validateStaged(validator, instance, null, file.toPath());
+            staged.add(stageOne(file.toPath(), instance));
         }
     }
 
@@ -1986,7 +1997,8 @@ public class CatalogUtils {
                                   final String filename,
                                   final String destination,
                                   final Path tmpRoot,
-                                  final List<StagedEntry> staged) throws Exception {
+                                  final List<StagedEntry> staged,
+                                  final UploadValidationService validator) throws Exception {
         final String instance = containedInstance(resolveInstance(fileWriter.getNestedPath(), destination, filename));
         final File tmpAsFile = stagingFile(tmpRoot, instance);
         Files.createDirectories(tmpAsFile.getParentFile().toPath());
@@ -1995,10 +2007,23 @@ public class CatalogUtils {
         if (tmpAsFile.isDirectory()) {
             // StoredFile (used by FileMover) may write a directory tree, not a single file.
             for (final File file : listFiles(tmpAsFile, XNAT_CATALOGABLE_FILE_FILTER, DirectoryFileFilter.DIRECTORY)) {
-                staged.add(stageOne(file.toPath(), instance + "/" + relativeAsInstance(tmpAsFile, file)));
+                final String fileInstance = instance + "/" + relativeAsInstance(tmpAsFile, file);
+                validateStaged(validator, fileInstance, null, file.toPath());
+                staged.add(stageOne(file.toPath(), fileInstance));
             }
         } else {
+            validateStaged(validator, instance, fileWriter.getContentType(), tmpAsFile.toPath());
             staged.add(stageOne(tmpAsFile.toPath(), instance));
+        }
+    }
+
+    /**
+     * Checks a staged upload with upload validation, by the name it will be stored under rather than the name it
+     * was uploaded with. Does nothing when there's no validation service, as when XNAT's services aren't running.
+     */
+    private static void validateStaged(final UploadValidationService validator, final String instance, final String declaredContentType, final Path staged) throws UploadRejectedException {
+        if (validator != null) {
+            validator.validate(FilenameUtils.getName(instance), declaredContentType, staged);
         }
     }
 

@@ -65,6 +65,7 @@ import org.nrg.xnat.restlet.resources.SecureResource;
 import org.nrg.xnat.restlet.util.FileWriterWrapperI;
 import org.nrg.xnat.services.cache.UserProjectCache;
 import org.nrg.xnat.services.messaging.file.MoveStoredFileRequest;
+import org.nrg.xnat.services.validation.UploadRejectedException;
 import org.nrg.xnat.turbine.utils.ArcSpecManager;
 import org.nrg.xnat.turbine.utils.ArchivableItem;
 import org.nrg.xnat.utils.CatalogUtils;
@@ -405,6 +406,8 @@ public class FileList extends XNATCatalogTemplate {
                             getResponse().setStatus(Status.SUCCESS_OK);
                             getResponse().setEntity(new JSONObjectRepresentation(MediaType.TEXT_HTML, new JSONObject(ImmutableMap.of("workflowId", workflow.getWorkflowId()))));
                         }
+                    } catch (UploadRejectedException e) {
+                        throw e;
                     } catch (Exception e) {
                         log.error("Error occurred while trying to POST file", e);
                         throw e;
@@ -423,6 +426,10 @@ public class FileList extends XNATCatalogTemplate {
                 // 500 handler below (which would also hide the rejection reason from the client).
                 getResponse().setStatus(Status.CLIENT_ERROR_BAD_REQUEST, e.getMessage());
                 log.warn("Archive upload rejected", e);
+            } catch (UploadRejectedException e) {
+                // A file failed upload validation. Nothing from the upload was stored.
+                getResponse().setStatus(e.getStatus(), e.getMessage());
+                log.warn("Upload rejected: {}", e.getMessage());
             } catch (Exception e) {
                 getResponse().setStatus(Status.SERVER_ERROR_INTERNAL, e.getMessage());
                 log.error("", e);

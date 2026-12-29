@@ -96,6 +96,14 @@ public class FileWriterWrapper implements FileWriterWrapperI {
         return null == entry ? FileWriterWrapperI.UPLOAD_TYPE.MULTIPART : FileWriterWrapperI.UPLOAD_TYPE.INBODY;
     }
 
+    @Override
+    public String getContentType() {
+        if (fi != null) {
+            return fi.getContentType();
+        }
+        return entry.getMediaType() == null ? null : entry.getMediaType().getName();
+    }
+
     /*
      * (non-Javadoc)
      * @see org.nrg.xnat.restlet.util.FileWriterWrapperI#write(java.io.File)

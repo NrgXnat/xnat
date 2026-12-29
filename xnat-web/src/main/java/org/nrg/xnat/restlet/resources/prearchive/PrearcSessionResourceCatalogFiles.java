@@ -18,6 +18,7 @@ import org.apache.commons.io.FileUtils;
 import org.nrg.action.ActionException;
 import org.nrg.action.ClientException;
 import org.nrg.action.ServerException;
+import org.nrg.xdat.XDAT;
 import org.nrg.xdat.bean.CatEntryBean;
 import org.nrg.xdat.bean.XnatResourcecatalogBean;
 import org.nrg.xdat.model.*;
@@ -26,6 +27,7 @@ import org.nrg.xft.utils.UnsafePathException;
 import org.nrg.xnat.helpers.merge.MergeUtils;
 import org.nrg.xnat.helpers.prearchive.PrearcUtils;
 import org.nrg.xnat.restlet.util.FileWriterWrapperI;
+import org.nrg.xnat.services.validation.UploadValidationService;
 import org.nrg.xnat.utils.CatalogUtils;
 import org.restlet.Context;
 import org.restlet.data.MediaType;
@@ -39,6 +41,7 @@ import java.io.File;
 import java.io.FileWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Hashtable;
 import java.util.List;
@@ -104,24 +107,44 @@ public class PrearcSessionResourceCatalogFiles extends PrearcSessionResourceCata
 			Path catalogPath = catalogUri.getParent();
 			Files.createDirectories(catalogPath);
 			boolean rewriteCatalog = false;
-			for (final FileWriterWrapperI fileWriter : writers) {
-				// The name comes from the upload: the multipart file name, or the rest of the URL. It may name a
-				// sub-folder of the resource, but it has to stay inside the resource.
-				File file = org.nrg.xft.utils.FileUtils.resolveWithin(catalogPath.toFile(), fileWriter.getName());
-				String relPath = catalogPath.toAbsolutePath().normalize().relativize(file.toPath().toAbsolutePath().normalize()).toString();
-				if (relPath.isEmpty()) {
-					throw new UnsafePathException("The file name is not valid.");
+			// Every file is written to a staging folder and checked by upload validation before any of them is put
+			// in the resource, so a refused upload leaves the resource as it was.
+			record StagedFile(File file, String relPath, Path staged) {}
+			final UploadValidationService validator = XDAT.getContextService().getBeanSafely(UploadValidationService.class);
+			final Path staging = Files.createTempDirectory(catalogPath, CatalogUtils.XNAT_TMP_UPLOAD_PREFIX);
+			try {
+				final List<StagedFile> stagedFiles = new ArrayList<>();
+				for (final FileWriterWrapperI fileWriter : writers) {
+					// The name comes from the upload: the multipart file name, or the rest of the URL. It may name a
+					// sub-folder of the resource, but it has to stay inside the resource.
+					File file = org.nrg.xft.utils.FileUtils.resolveWithin(catalogPath.toFile(), fileWriter.getName());
+					String relPath = catalogPath.toAbsolutePath().normalize().relativize(file.toPath().toAbsolutePath().normalize()).toString();
+					if (relPath.isEmpty()) {
+						throw new UnsafePathException("The file name is not valid.");
+					}
+					final Path staged = staging.resolve(Integer.toString(stagedFiles.size()));
+					fileWriter.write(staged.toFile());
+					if (validator != null) {
+						validator.validate(file.getName(), fileWriter.getContentType(), staged);
+					}
+					stagedFiles.add(new StagedFile(file, relPath, staged));
 				}
-				fileWriter.write(file);
-				if (!catalogMap.containsKey(relPath)) {
-					// if we already reference the file, copying it into place is all we need to do
-					CatEntryBean entry = new CatEntryBean();
-					entry.setId(relPath);
-					entry.setUri(relPath);
-					CatalogUtils.setMetaFieldByName(entry, CatalogUtils.SIZE, Long.toString(file.length()));
-					catalogData.catBean.addEntries_entry(entry);
-					rewriteCatalog = true;
+				for (final StagedFile stagedFile : stagedFiles) {
+					final File file = stagedFile.file();
+					final String relPath = stagedFile.relPath();
+					Files.move(stagedFile.staged(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+					if (!catalogMap.containsKey(relPath)) {
+						// if we already reference the file, copying it into place is all we need to do
+						CatEntryBean entry = new CatEntryBean();
+						entry.setId(relPath);
+						entry.setUri(relPath);
+						CatalogUtils.setMetaFieldByName(entry, CatalogUtils.SIZE, Long.toString(file.length()));
+						catalogData.catBean.addEntries_entry(entry);
+						rewriteCatalog = true;
+					}
 				}
+			} finally {
+				FileUtils.deleteQuietly(staging.toFile());
 			}
 
 			if (rewriteCatalog) {

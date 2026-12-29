@@ -11,6 +11,7 @@
 package org.nrg.xft.search;
 
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.text.ParseException;
 import java.util.Date;
 import lombok.extern.slf4j.Slf4j;
@@ -255,6 +256,21 @@ public class SearchCriteria implements SQLClause {
                 hackCheck(temp);
                 this.value = temp.contains("'") ? XftStringUtils.CleanForSQLValue(temp) : temp;
             }
+        }
+    }
+
+    /**
+     * Sets a value to search for that is itself about to be stored, to find the row that already holds it. A save
+     * doubles each backslash, so the search has to as well.
+     *
+     * @param value The value as it was given to the item.
+     *
+     * @throws Exception When an error occurs.
+     */
+    public void setValueToStore(final Object value) throws Exception {
+        setValue(value);
+        if (value != null && !(value instanceof Date)) {
+            this.value = XftStringUtils.CleanForSQLValue(value.toString());
         }
     }
 
@@ -550,6 +566,19 @@ public class SearchCriteria implements SQLClause {
         copy.overrideFormatting=(true);
         copy.xmlPath=this.xmlPath;
 
+        // "col IS NULL" must stay literal SQL: a parameter after IS ("col IS ?") is a syntax error. Only these fixed
+        // keywords go into it, never the criterion's own value.
+        final String nullTest = getNullTest();
+        if (nullTest != null) {
+            copy.comparison_type = " IS ";
+            copy.value = nullTest;
+            return copy;
+        }
+        if (SearchSqlValidator.normalizeOperator(comparison_type).equals("IS NOT") && value instanceof String string && SearchSqlValidator.normalizeOperator(string).equals("NOT NULL")) {
+            // As a parameter this would be "col IS NOT ?", which PostgreSQL can't parse, and it has no clear meaning.
+            throw new InvalidValueException("IS NOT can't be combined with NOT NULL. Use IS NULL or IS NOT NULL.");
+        }
+
         if(StringUtils.equals(getCleanedType(),"dateTime") && value instanceof String string){
             try {
                 value = DateUtils.parseDateTime(string);
@@ -558,9 +587,42 @@ public class SearchCriteria implements SQLClause {
             }
         }
 
-        copy.value=tracker.trackValue(value,DBAction.TypeParser(value,this.getCleanedType(),false));
+        // The value's quotes are doubled for use in SQL text. A parameter is compared as it is, so it needs them single.
+        final Object parameter = value instanceof String text ? StringUtils.replace(text, "''", "'") : value;
+        final Boolean flag = DBAction.BOOLEAN.equalsIgnoreCase(getCleanedType()) ? toFlag(parameter) : null;
+        // A boolean field is an integer column of ones and zeros, which PostgreSQL doesn't compare with a boolean.
+        copy.value = flag != null
+                     ? tracker.trackValue(flag ? 1 : 0, Types.INTEGER)
+                     : tracker.trackValue(parameter, DBAction.TypeParser(parameter, this.getCleanedType(), false));
 
         return copy;
     }
-}
 
+    /** Reads true, false, 1 or 0. Anything else gives null. */
+    private static Boolean toFlag(final Object value) {
+        return switch (StringUtils.lowerCase(StringUtils.trim(Objects.toString(value, "")))) {
+            case "true", "1" -> Boolean.TRUE;
+            case "false", "0" -> Boolean.FALSE;
+            default -> null;
+        };
+    }
+
+    /**
+     * Gets what this criterion tests for if it is an IS NULL / IS NOT NULL test, either as the comparison itself or as
+     * IS / IS NOT with the literal value NULL, or IS with NOT NULL (as built by {@link org.nrg.xft.XFTItem} for null
+     * fields). Those are rendered as SQL keywords by {@link #getSQLClause(QueryOrganizerI)} and must not be turned into
+     * prepared statement parameters.
+     *
+     * @return <b>NULL</b> or <b>NOT NULL</b>, or null when this isn't a null test.
+     */
+    private String getNullTest() {
+        final String literal = value instanceof String string ? SearchSqlValidator.normalizeOperator(string) : "";
+        return switch (SearchSqlValidator.normalizeOperator(comparison_type)) {
+            case "IS NULL" -> "NULL";
+            case "IS NOT NULL" -> "NOT NULL";
+            case "IS" -> literal.equals("NULL") || literal.equals("NOT NULL") ? literal : null;
+            case "IS NOT" -> literal.equals("NULL") ? "NOT NULL" : null;
+            default -> null;
+        };
+    }
+}

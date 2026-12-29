@@ -1005,6 +1005,25 @@ public abstract class SecureResource extends Resource {
         return reference;
     }
 
+    /**
+     * Returns a 301 whose Location header is the given XNAT-relative URI made absolute with the site URL and the webapp
+     * context path. The relative URI is also returned as the response body, since some clients read it from there.
+     *
+     * @param uri       The XNAT-relative URI to redirect to, e.g. /data/prearchive/projects/...
+     * @param mediaType The media type for the response body.
+     */
+    public void returnPermanentRedirect(final String uri, final MediaType mediaType) {
+        getResponse().setLocationRef(buildRedirectUrl(getSiteUrlResolvedReference().getHostIdentifier(), getContextPath(), uri));
+        returnString(uri, mediaType, Status.REDIRECTION_PERMANENT);
+    }
+
+    /**
+     * Joins the scheme and authority, the webapp context path (empty for the root context), and an XNAT-relative URI.
+     */
+    static String buildRedirectUrl(final String hostIdentifier, final String contextPath, final String uri) {
+        return StringUtils.removeEnd(hostIdentifier, "/") + StringUtils.removeEnd(StringUtils.defaultString(contextPath), "/") + StringUtils.prependIfMissing(uri, "/");
+    }
+
     public void returnString(String message, Status status) {
         returnRepresentation(new StringRepresentation(message), status);
     }

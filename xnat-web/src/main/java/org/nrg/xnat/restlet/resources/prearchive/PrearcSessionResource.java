@@ -379,7 +379,7 @@ public final class PrearcSessionResource extends SecureResource {
             }
             if(PrearcDatabase.setStatus(session, timestamp, project, PrearcStatus.MOVING)){
                 PrearcDatabase.moveToProject(session, timestamp, (project == null) ? UNASSIGNED : project, newProj);
-                returnString(wrapPartialDataURI(PrearcUtils.buildURI(newProj,timestamp,session)), TEXT_URI_LIST, REDIRECTION_PERMANENT);
+                returnPermanentRedirect(wrapPartialDataURI(PrearcUtils.buildURI(newProj, timestamp, session)), TEXT_URI_LIST);
             }
         } catch (SyncFailedException e) {
             log.error("An error occurred trying to sync the prearchive session {}/{}/{}", project, timestamp, session, e);
@@ -426,7 +426,7 @@ public final class PrearcSessionResource extends SecureResource {
                         if (StringUtils.isBlank(uri)) {
                             getResponse().setStatus(SERVER_ERROR_INTERNAL, "The session " + prearcSession.toString() + " did not return a valid data URI.");
                         } else {
-                            returnString(uri, REDIRECTION_PERMANENT);
+                            returnPermanentRedirect(uri, TEXT_PLAIN);
                         }
                     }
                 } else {

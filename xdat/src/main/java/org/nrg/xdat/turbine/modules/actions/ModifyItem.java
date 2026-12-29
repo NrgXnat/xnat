@@ -173,26 +173,9 @@ public class ModifyItem  extends SecureAction {
                     data.setScreenTemplate(((String)TurbineUtils.GetPassedParameter("edit_screen",data)));
                 }
             }else{
-        		try {
-                    try {
-                        preSave(first.getItem(),data,context);
-                    } catch (RuntimeException e) {
-                        log.error("", e);
-                    }
-                    final boolean isNew = dbVersion == null && isNewExperimentOrSubject(first);
-                    final String  key   = first.getPKValueString();
-                    save(first,data,context,c);
-                    PersistentWorkflowUtils.confirmID(first, wrk);
-                    PersistentWorkflowUtils.complete(wrk,c);
-                    if (isNew) {
-                        triggerCreate(first, key);
-                    }
-        		} catch (Exception e) {
-                    PersistentWorkflowUtils.confirmID(first, wrk);
-                    PersistentWorkflowUtils.fail(wrk,c);
-                    handleException(data,first,e);
+                if (!saveAndComplete(first, dbVersion, data, context, wrk, c)) {
                     return;
-        		}
+                }
                 try {
                     postProcessing(first,data,context);
                 } catch (Exception e) {
@@ -241,6 +224,43 @@ public class ModifyItem  extends SecureAction {
 
     public void save(XFTItem first,RunData data, Context context, EventMetaI c) throws InvalidItemException,Exception{
         SaveItemHelper.unauthorizedSave(first, XDAT.getUserDetails(), false, allowDataDeletion(), c);
+    }
+
+    /**
+     * Saves the item, completes its workflow, and then triggers a create event if the item is a new experiment or
+     * subject.
+     *
+     * @return Whether the item was saved. If not, its workflow has been failed and the error handled.
+     */
+    boolean saveAndComplete(final XFTItem first, final XFTItem dbVersion, final RunData data, final Context context, final PersistentWorkflowI wrk, final EventMetaI c) throws Exception {
+        final boolean isNew;
+        final String  key;
+        try {
+            try {
+                preSave(first.getItem(),data,context);
+            } catch (RuntimeException e) {
+                log.error("", e);
+            }
+            isNew = dbVersion == null && isNewExperimentOrSubject(first);
+            key   = first.getPKValueString();
+            save(first,data,context,c);
+            PersistentWorkflowUtils.confirmID(first, wrk);
+            PersistentWorkflowUtils.complete(wrk,c);
+        } catch (Exception e) {
+            PersistentWorkflowUtils.confirmID(first, wrk);
+            PersistentWorkflowUtils.fail(wrk,c);
+            handleException(data,first,e);
+            return false;
+        }
+        if (isNew) {
+            try {
+                triggerCreate(first, key);
+            } catch (Exception e) {
+                // The item is stored, so this must not be reported as a failed save: the user would submit it again.
+                log.error("The {} {} was saved, but its create event couldn't be triggered", first.getXSIType(), first.getPKValueString(), e);
+            }
+        }
+        return true;
     }
 
     /**

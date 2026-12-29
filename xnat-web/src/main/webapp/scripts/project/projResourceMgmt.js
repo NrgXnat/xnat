@@ -128,13 +128,42 @@ XNAT.app.pResources={
 		});
 
 	},
+	// Where an entry stores its files: data type, folder and sub-folder, plus the scan types (in any order) or
+	// assessor level when the form has them. Two entries with the same key are duplicates. Quarantine ignores the
+	// sub-folder.
+	storageKey:function(config){
+		var trim=function(value){ return String(value || "").trim(); };
+		var isTrue=function(value){ return value===true || value==="true"; };
+		var subdir=isTrue(config.triage) ? "" : trim(config.subdir).split("/").filter(Boolean).join("/");
+		var filter=trim(config.filter).split(",").map(trim).filter(Boolean).sort().join(",");
+		return JSON.stringify([trim(config.type), trim(config.label), subdir, filter, trim(config.level) || "default"]);
+	},
+	// Only this project's settings are checked. Any number of sessions can use the same folder.
+	folderError:function(props){
+		if(/^[0-9]+$/.test(String(props.label || "").trim())){
+			return "Folder must contain at least one non-numeric character";
+		}
+		var key=this.storageKey(props);
+		for(var i=0;i<this.configs.length;i++){
+			if(this.storageKey(this.configs[i])===key){
+				return "Resource config with folder " + props.label + " already exists";
+			}
+		}
+		return null;
+	},
 	add:function(){		
 		var valid=true;
 		
 		var props=new Object();
+		var quarantined=$("#pResource\\.triage").is(":checked");
 		
 		//iterate over the fields in the form
 		$(".pResourceField").each(function(){
+			if(quarantined && $(this).attr('data-prop-name')=="subdir"){
+				// The field is hidden when Force Quarantine is on. What was typed in it before isn't checked or stored.
+				props.subdir="";
+				return;
+			}
 			var tmpValue=$(this).val();
 			if($(this).attr('required')=='required' && tmpValue==""){
 				if($(this).attr('data-required-msg'))
@@ -178,9 +207,25 @@ XNAT.app.pResources={
 		});
 		
 		if(valid){
-			this.configs.push(props);
-			this.save();
+			var folderError=this.folderError(props);
+			if(folderError){
+				xmodal.message("Invalid value", folderError);
+				valid=false;
+			}
+		}
+
+		if(valid){
+			// Read the script now: the form is redrawn once the settings are saved.
 			var scriptToRun = $("#pScriptSelect").find(":selected").text();
+			this.save(this.configs.concat([props]), function(){
+				this.addEventHandler(props, scriptToRun);
+			});
+		}
+	},
+	// Run the script when files are uploaded to the resource. This is done only once its settings are stored, so trying
+	// again after a failed save doesn't add a second handler.
+	addEventHandler:function(props, scriptToRun){
+		if(XNAT.app.pResources.scripts){
 			for (var i=0;i<XNAT.app.pResources.scripts.length;i++) {
 				if (scriptToRun == XNAT.app.pResources.scripts[i]["Script ID"]) {
 					var eventData = { event: ("Uploaded " + props.name),
@@ -283,16 +328,23 @@ XNAT.app.pResources={
 			}
 		}
 	},
-	save:function(){
+	// The new settings are kept only once they're stored, so a failed save can be tried again. Without an argument the
+	// current settings are stored. onSaved, if given, is called once they are.
+	save:function(configs, onSaved){
+		configs=configs || this.configs;
 		openModalPanel("saveResource","Saving resource configurations.");
 		YAHOO.util.Connect.asyncRequest('PUT',serverRoot+"/data/projects/" + this.id +"/config/resource_config/script?inbody=true&XNAT_CSRF=" + window.csrfToken,
         {	
         	success : function()
         	{
         		closeModalPanel('saveResource');
+        		XNAT.app.pResources.configs=configs;
         		XNAT.app.pResources.load();
 	                // Trigger automation uploader to reload handlers
 			XNAT.app.abu.loadResourceConfigs(); 
+			if(typeof onSaved==="function"){
+				onSaved.call(this);
+			}
         	},
         	 failure: function(){
         	 	closeModalPanel('saveResource');
@@ -301,7 +353,7 @@ XNAT.app.pResources={
              cache:false, // Turn off caching for IE
         	 scope: this
         },
-         YAHOO.lang.JSON.stringify(this.configs));
+         YAHOO.lang.JSON.stringify(configs));
 	},
 	load:function(){
 		this.reset();
@@ -382,8 +434,9 @@ XNAT.app.pResources={
 		$("#pResource_exist").html(tmpHtml);
 	},
 	remove:function(index){
-		this.configs.splice(index,1);
-		this.save();
+		var configs=this.configs.slice();
+		configs.splice(index,1);
+		this.save(configs);
 	}
 }
 //implements button functionaly

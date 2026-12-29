@@ -11,6 +11,7 @@
 package org.nrg.xft.search;
 
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.text.ParseException;
 import java.util.Date;
 import lombok.extern.slf4j.Slf4j;
@@ -558,6 +559,10 @@ public class SearchCriteria implements SQLClause {
             copy.value = nullTest;
             return copy;
         }
+        if (SearchSqlValidator.normalizeOperator(comparison_type).equals("IS NOT") && value instanceof String string && SearchSqlValidator.normalizeOperator(string).equals("NOT NULL")) {
+            // As a parameter this would be "col IS NOT ?", which PostgreSQL can't parse, and it has no clear meaning.
+            throw new InvalidValueException("IS NOT can't be combined with NOT NULL. Use IS NULL or IS NOT NULL.");
+        }
 
         if(StringUtils.equals(getCleanedType(),"dateTime") && value instanceof String string){
             try {
@@ -567,9 +572,22 @@ public class SearchCriteria implements SQLClause {
             }
         }
 
-        copy.value=tracker.trackValue(value,DBAction.TypeParser(value,this.getCleanedType(),false));
+        final Boolean flag = DBAction.BOOLEAN.equalsIgnoreCase(getCleanedType()) ? toFlag(value) : null;
+        // A boolean field is an integer column of ones and zeros, which PostgreSQL doesn't compare with a boolean.
+        copy.value = flag != null
+                     ? tracker.trackValue(flag ? 1 : 0, Types.INTEGER)
+                     : tracker.trackValue(value, DBAction.TypeParser(value, this.getCleanedType(), false));
 
         return copy;
+    }
+
+    /** Reads true, false, 1 or 0. Anything else gives null. */
+    private static Boolean toFlag(final Object value) {
+        return switch (StringUtils.lowerCase(StringUtils.trim(Objects.toString(value, "")))) {
+            case "true", "1" -> Boolean.TRUE;
+            case "false", "0" -> Boolean.FALSE;
+            default -> null;
+        };
     }
 
     /**

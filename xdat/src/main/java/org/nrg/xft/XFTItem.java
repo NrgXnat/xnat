@@ -2362,6 +2362,15 @@ public class XFTItem extends GenericItemObject implements ItemI,Cloneable, Seria
 
 
 	/**
+	 * The value that this item's row gets for a field: an empty field is stored with its default, if it has one.
+	 */
+	private Object getValueToStore(final GenericWrapperField field, final String xmlPath) throws XFTInitException, ElementNotFoundException, FieldNotFoundException
+	{
+	    final Object value = getProperty(xmlPath);
+	    return value != null ? value : StringUtils.defaultIfEmpty(field.getDefaultValue(), null);
+	}
+
+	/**
 	 * ArrayList of SearchCriteria of primaryKeyName/value pairs
 	 * @return Returns the ItemSearch object that searches for items with this item's properties
 	 */
@@ -2384,7 +2393,7 @@ public class XFTItem extends GenericItemObject implements ItemI,Cloneable, Seria
 	                    if (GenericWrapperField.IsLeafNode(field.getWrapped())) {
 	            			try {
 	            			    String xmlPath = field.getXMLPathString(this.getGenericSchemaElement().getFullXMLName());
-	            			    Object v = this.getProperty(xmlPath);
+	            			    Object v = getValueToStore(field, xmlPath);
 	            			    if (v == null)
 	            			    {
 	            			        SearchCriteria c = new SearchCriteria();
@@ -2471,7 +2480,7 @@ public class XFTItem extends GenericItemObject implements ItemI,Cloneable, Seria
 	                        if (GenericWrapperField.IsLeafNode(field.getWrapped())) {
 	            				try {
 	            				    String xmlPath = field.getXMLPathString(this.getGenericSchemaElement().getFullXMLName());
-	            				    Object v = this.getProperty(xmlPath);
+	            				    Object v = getValueToStore(field, xmlPath);
 	            				    if (v == null)
 	            				    {
 	            				        SearchCriteria c = new SearchCriteria();

@@ -10,14 +10,17 @@
 package org.nrg.xft.search;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.sql.Types;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.Before;
 import org.junit.Test;
+import org.nrg.xft.exception.InvalidValueException;
 
 /**
  * {@link SearchCriteria#templatizeQuery(SQLClause.ValueTracker)} turns criterion values into prepared
@@ -94,11 +97,27 @@ public class SearchCriteriaTemplatizeTest {
     }
 
     @Test
-    public void testIsNotWithNotNullIsNotANullTest() throws Exception {
-        final SQLClause.ValueTracker tracker = new SQLClause.ValueTracker();
-        criterion("customwebpage", "string", "IS NOT", "NOT NULL").templatizeQuery(tracker);
+    public void testBooleanIsBoundAsTheIntegerItIsStoredAs() throws Exception {
+        final Object[][] cases = {{"true", 1}, {"TRUE", 1}, {"1", 1}, {"false", 0}, {"0", 0}};
+        for (final Object[] each : cases) {
+            final SQLClause.ValueTracker tracker = new SQLClause.ValueTracker();
+            criterion("dependent", "boolean", "=", (String) each[0]).templatizeQuery(tracker);
 
-        assertThat(tracker.getValues()).hasSize(1);
+            assertThat(tracker.getValues()).hasSize(1);
+            final SQLClause.ParamValue parameter = tracker.getValues().values().iterator().next();
+            assertThat(parameter.getValue()).isEqualTo(each[1]);
+            assertThat(parameter.getType()).isEqualTo(Types.INTEGER);
+        }
+    }
+
+    @Test
+    public void testIsNotWithNotNullIsRefused() throws Exception {
+        final SQLClause.ValueTracker tracker = new SQLClause.ValueTracker();
+        for (final String[] form : new String[][]{{"IS NOT", "NOT NULL"}, {" is  not ", " not  null "}}) {
+            final SearchCriteria criterion = criterion("customwebpage", "string", form[0], form[1]);
+            assertThatThrownBy(() -> criterion.templatizeQuery(tracker)).isInstanceOf(InvalidValueException.class).hasMessageContaining("IS NOT");
+        }
+        assertThat(tracker.getValues()).isEmpty();
     }
 
     @Test

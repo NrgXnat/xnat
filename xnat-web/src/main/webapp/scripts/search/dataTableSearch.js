@@ -203,8 +203,8 @@ var CookieFunctions = {
         if (alist == undefined) return undefined;
         var json = {};
         alist.split("&").forEach(function(pair){
-            var end_of_key = pair.indexOf("=");
-            if (end_of_key > -1) json[pair.substring(0, end_of_key)] = pair.substring(end_of_key + 1);
+            var endOfKey = pair.indexOf("=");
+            if (endOfKey > -1) json[pair.substring(0, endOfKey)] = pair.substring(endOfKey + 1);
         });
         return json;
     },
@@ -213,11 +213,11 @@ var CookieFunctions = {
         if (json == undefined) return undefined;
         return Object.keys(json).map(function(key){ return key + "=" + json[key] + "&"; }).join("");
     },
-    set_cookie: function(cookie_name, key, value){
-        var json = CookieFunctions.alistToJSON(YAHOO.util.Cookie.get(cookie_name) || "");
+    set_cookie: function(cookieName, key, value){
+        var json = CookieFunctions.alistToJSON(YAHOO.util.Cookie.get(cookieName) || "");
         json[key] = value;
-        YAHOO.util.Cookie.remove(cookie_name);
-        YAHOO.util.Cookie.set(cookie_name, CookieFunctions.jsonToAlist(json));
+        YAHOO.util.Cookie.remove(cookieName);
+        YAHOO.util.Cookie.set(cookieName, CookieFunctions.jsonToAlist(json));
     }
 };
 

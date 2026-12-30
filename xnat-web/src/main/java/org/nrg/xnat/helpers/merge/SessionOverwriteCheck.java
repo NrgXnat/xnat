@@ -39,49 +39,57 @@ public class SessionOverwriteCheck implements Callable<Boolean> {
 	
 	@Override
 	public Boolean call(){
-		final List<XnatImagescandataI> srcScans=src.getScans_scan();
 		final List<XnatImagescandataI> destScans=dest.getScans_scan();
-
-		final String srcProject = src.getProject();
-		final String destProject = dest.getProject();
-		for(final XnatImagescandataI srcScan: srcScans){
+		for(final XnatImagescandataI srcScan: src.getScans_scan()){
 			final XnatImagescandataI destScan = MergeUtils.getMatchingScan(srcScan,destScans);
-			if(destScan==null){
-			}else{
-				final List<XnatAbstractresourceI> srcRess=srcScan.getFile();
-				final List<XnatAbstractresourceI> destRess=destScan.getFile();
-				
-				for(final XnatAbstractresourceI srcRes:srcRess){
-					final XnatAbstractresourceI destRes=MergeUtils.getMatchingResource(srcRes,destRess);
-					if(destRes==null){
-					}else{
-						if(destRes instanceof XnatResourcecatalogI resourcecatalogI){
-							try {
-								final CatalogUtils.CatalogData srcCatalogData =
-										CatalogUtils.CatalogData.getOrCreateAndClean(srcRootPath, (XnatResourcecatalogI) srcRes, false, srcProject,
-                                                u, c);
-
-								final CatCatalogBean srcCat = srcCatalogData.catBean;
-								final CatalogUtils.CatalogData destCatalogData =
-										CatalogUtils.CatalogData.getOrCreateAndClean(destRootPath, resourcecatalogI, false, destProject,
-                                                u, c);
-								final CatCatalogBean destCat = destCatalogData.catBean;
-								if (detectOverwrite(srcCat,destCat)) {
-									return true;
-								}
-							} catch (ServerException e) {
-								log.error("Unable to create or read catalog", e);
-							}
-						}else if(destRes instanceof XnatResourceseriesI){
-							return true;
-						}else if(destRes instanceof XnatResourceI){
-							return true;
-						}
-					}
-				}
+			if(destScan!=null && overwrites(srcScan,destScan)){
+				return true;
 			}
 		}
-		
+
+		return false;
+	}
+
+	/**
+	 * Checks one pair of scans. {@link #call()} pairs each source scan with the destination scan that has its ID. A
+	 * caller that knows a source scan is merged into a destination scan with another ID can compare the two here.
+	 *
+	 * @param srcScan  A scan of the source session.
+	 * @param destScan The scan of the destination session that the source scan is merged into.
+	 *
+	 * @return Whether the merge would replace a file that the destination scan has.
+	 */
+	public boolean overwrites(final XnatImagescandataI srcScan, final XnatImagescandataI destScan){
+		final String srcProject = src.getProject();
+		final String destProject = dest.getProject();
+		final List<XnatAbstractresourceI> destRess=destScan.getFile();
+
+		for(final XnatAbstractresourceI srcRes:srcScan.getFile()){
+			final XnatAbstractresourceI destRes=MergeUtils.getMatchingResource(srcRes,destRess);
+			if(destRes instanceof XnatResourcecatalogI resourcecatalogI){
+				try {
+					final CatalogUtils.CatalogData srcCatalogData =
+							CatalogUtils.CatalogData.getOrCreateAndClean(srcRootPath, (XnatResourcecatalogI) srcRes, false, srcProject,
+									u, c);
+
+					final CatCatalogBean srcCat = srcCatalogData.catBean;
+					final CatalogUtils.CatalogData destCatalogData =
+							CatalogUtils.CatalogData.getOrCreateAndClean(destRootPath, resourcecatalogI, false, destProject,
+									u, c);
+					final CatCatalogBean destCat = destCatalogData.catBean;
+					if (detectOverwrite(srcCat,destCat)) {
+						return true;
+					}
+				} catch (ServerException e) {
+					log.error("Unable to create or read catalog", e);
+				}
+			}else if(destRes instanceof XnatResourceseriesI){
+				return true;
+			}else if(destRes instanceof XnatResourceI){
+				return true;
+			}
+		}
+
 		return false;
 	}
 

@@ -131,7 +131,10 @@ XNAT.app.listingState = XNAT.app.listingState || (function(){
         try {
             var state = window.history.state;
             // Another script keeps something in the entry that can't hold ours as well. Leave it alone.
-            if (state !== null && state !== undefined && !isObject(state)) return;
+            if (state !== null && state !== undefined && !isObject(state)) {
+                console.warn('Could not save the listing state: another script uses this history entry', state);
+                return;
+            }
             var merged = Object.assign({}, state);
             merged[STATE_KEY] = { username: window.username, tables: tables };
             window.history.replaceState(merged, '');
@@ -148,7 +151,7 @@ XNAT.app.listingState = XNAT.app.listingState || (function(){
     }
 
     // Listings used to save their state in a new cookie on every page load. Remove what is left of them. Their names
-    // were URL-encoded.
+    // were URL-encoded. This runs on every page load, so remove it together with the deprecated CookieFunctions below.
     function removeOldCookies(){
         if (!window.username) return;
         var prefix = encodeURIComponent('u' + XNAT.sub64.dlxEnc(window.username).encoded);

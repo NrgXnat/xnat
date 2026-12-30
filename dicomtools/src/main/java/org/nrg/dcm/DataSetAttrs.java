@@ -41,7 +41,15 @@ public final class DataSetAttrs implements Iterable<DicomAttributeIndex> {
     public static <T> DataSetAttrs create(final T resource,
                                           final Collection<DicomAttributeIndex> tags,
                                           Opener<T> opener) throws IOException {
-        return new DataSetAttrs(DicomUtils.read(opener.open(resource), stopTagFor(tags)), tags);
+        final Attributes attributes = DicomUtils.read(opener.open(resource), stopTagFor(tags));
+        if (attributes.isEmpty()) {
+            // Neither file meta information nor a single element before the stop tag. Not every non-DICOM file
+            // fails to parse: one whose first pseudo-tag sorts above the stop tag ends the read before any
+            // element. Taking that as an empty object would cache the file with no UIDs at all, so it is refused
+            // the way a read error is.
+            throw new IOException("no DICOM attributes read from " + resource + "; not a DICOM object");
+        }
+        return new DataSetAttrs(attributes, tags);
     }
 
     /**
@@ -54,35 +62,34 @@ public final class DataSetAttrs implements Iterable<DicomAttributeIndex> {
     private static final int HIGHEST_STOP_TAG = 0xFFFFFFFE;
 
     /**
-     * How far to read for these indices: the last tag any of them may ask for.
+     * How far to read for these indices: the last tag any of them may ask for, but never short of the tag before
+     * the pixel data.
      * <p>
-     * A fixed stop tag cannot serve both ends of this. An index may point at a tag sorting after the pixel data --
-     * a private group &gt;= 0x8000, for instance -- and the read has to reach it or the attribute comes back empty
-     * with no error; a store whose indices all stop early should not read past them for nothing. So it is the
-     * highest bound the indices report, and an index that cannot report one asks for
-     * {@link DicomAttributeIndex#getMaxTag() the tag before the pixel data}, which holds the window open for the
-     * rest of the set.
+     * An index may point at a tag sorting after the pixel data -- a private group &gt;= 0x8000, for instance -- and
+     * the read has to reach it or the attribute comes back empty with no error. So the window widens to the
+     * highest bound the indices report.
      * <p>
-     * For a session builder store the bound is (5200,9230): DicomAttributes.chain reaches into the per-frame
-     * functional groups, and every modality's attributes are registered on every store, so those sequences are
-     * what holds the window open.
+     * It does not narrow below the tag before the pixel data, where the read always stopped. Reading that far is
+     * also what turns non-DICOM files away: an Analyze or NIfTI header or image read as implicit VR parses as junk
+     * elements with huge lengths, and a read that runs on into them fails, so callers treat the file as not DICOM.
+     * A read that stops early can return those junk elements, or none at all, without error, and the file is
+     * then cached as an object with no UIDs.
+     * <p>
+     * For a session builder store the highest bound its indices report is (5200,9230), the per-frame functional
+     * groups that DicomAttributes.chain reaches into. That sorts below the pixel data, so the read stops at the
+     * floor, as it did before 1.10.2.
      *
      * @param tags the indices the store will query.
      *
      * @return the last tag to read, compared unsigned.
      */
     static int stopTagFor(final Collection<DicomAttributeIndex> tags) {
-        int stopTag = 0;
+        int stopTag = Tag.PixelData - 1;
         for (final DicomAttributeIndex index : tags) {
             final int maxTag = index.getMaxTag();
             if (Integer.compareUnsigned(maxTag, stopTag) > 0) {
                 stopTag = maxTag;
             }
-        }
-        if (0 == stopTag) {
-            // Nothing was asked for. Read to the pixel data rather than not at all, so a caller that queries an
-            // index it never declared still finds it.
-            return Tag.PixelData - 1;
         }
         return Integer.compareUnsigned(stopTag, HIGHEST_STOP_TAG) > 0 ? HIGHEST_STOP_TAG : stopTag;
     }

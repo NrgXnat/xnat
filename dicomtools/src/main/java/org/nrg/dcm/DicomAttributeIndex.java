@@ -45,11 +45,9 @@ public interface DicomAttributeIndex {
      * Top-level, because that is all a stop tag gates: reading a sequence element brings its items with it, so
      * an index that reaches into one is bounded by the sequence rather than by the tag it reaches.
      * <p>
-     * The default is the tag before the pixel data, which covers every standard attribute. An implementation
-     * that knows its own tags should override it and say so: the reader stops at the highest bound it is given,
-     * so one index falling back to the default holds the window open for the whole set. An implementation that
-     * can reference a tag sorting <i>after</i> the pixel data must override it, or the store will not read far
-     * enough to find the value.
+     * The default is the tag before the pixel data, which covers every attribute that sorts before it. The reader
+     * never stops short of that tag, so a lower bound changes nothing; an implementation that can reference a tag
+     * sorting <i>after</i> the pixel data must override it, or the store will not read far enough to find the value.
      *
      * @return the highest tag this index may read, as an unsigned value.
      */

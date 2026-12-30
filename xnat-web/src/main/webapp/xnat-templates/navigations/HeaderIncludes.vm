@@ -257,6 +257,7 @@ $navigation.setTemplate("/BaseJS.vm")
 <script type="text/javascript" src="$content.getURI('scripts/triage/Triage_resource_approve.js')"></script>
 <script type="text/javascript" src="$content.getURI('scripts/triage/Triage_file_approve.js')"></script>
 <script type="text/javascript" src="$content.getURI('scripts/triage/Triage_file_delete.js')"></script>
+<script type="text/javascript" src="$content.getURI('scripts/triage/Triage_resource_review.js')"></script>
 
 
 ## pull in the XNAT app JavaScript files

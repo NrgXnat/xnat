@@ -7,6 +7,7 @@
         jq.getScript("$content.getURI("scripts/triage/Triage_file_delete.js")");
         jq.getScript("$content.getURI("scripts/triage/Triage_resource_approve.js")");
         jq.getScript("$content.getURI("scripts/triage/Triage_resource_delete.js")");
+        jq.getScript("$content.getURI("scripts/triage/Triage_resource_review.js")");
 
         window.summaryTabView.addTab( new YAHOO.widget.Tab({   
             label: 'Quarantine',   

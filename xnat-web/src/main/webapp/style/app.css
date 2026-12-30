@@ -3182,6 +3182,18 @@ span.spacer {
     padding-right: 10px;
 }
 
+/* the file list in the Quarantine tab's Review dialog */
+.quarantine-files { width: 100%; border-collapse: collapse; font: 12px Arial, Helvetica, sans-serif; }
+.quarantine-files th,
+.quarantine-files td { padding: 6px; text-align: left; }
+.quarantine-files th { font-weight: bold; }
+.quarantine-files .size { text-align: right; }
+.quarantine-files .download { text-align: center; }
+.quarantine-files .download a { text-decoration: none; }
+.quarantine-files tr { background-color: #f5f5f5; }
+.quarantine-files tr:nth-child(even) { background-color: #fff; }
+.quarantine-files tr:first-child { background-color: #ccc; }
+
 /* styling for "xnat-table" table */
 .xnat-table {
     background: var(--page-bg);

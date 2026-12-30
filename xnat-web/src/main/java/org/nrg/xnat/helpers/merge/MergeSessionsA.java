@@ -79,22 +79,37 @@ public abstract class MergeSessionsA<A extends XnatImagesessiondataI> extends St
 
     @SuppressWarnings("RedundantThrows")
     public void checkForConflict() throws ClientException, ServerException {
-        ClientException t = null;
-        if (destDIR.exists() || dest != null) {
-            if (!allowSessionMerge) {
-                failed(HAS_FILES);
-                throw new ClientException(Status.CLIENT_ERROR_CONFLICT, HAS_FILES, new Exception());
-            }
+        if ((destDIR.exists() || dest != null) && !allowSessionMerge) {
+            failed(HAS_FILES);
+            throw new ClientException(Status.CLIENT_ERROR_CONFLICT, HAS_FILES, new Exception());
+        }
 
-            if (!overwriteFiles && dest != null) {
-                if ((new SessionOverwriteCheck(src, dest, src.getPrearchivepath(), dest.getPrearchivepath(), user, c)).call()) {
-                    failed(CAT_ENTRY_MATCH);
-                    t = new ClientException(Status.CLIENT_ERROR_CONFLICT, CAT_ENTRY_MATCH, new IOException());
-                }
+        checkForOverwrite(src);
+    }
+
+    /**
+     * Refuses the merge when it would replace files that the destination already has, unless files may be overwritten.
+     * The session's catalogs are compared with those of the destination's scans that have the same IDs, and the files
+     * in the source directory with the files at the same paths in the destination directory.
+     *
+     * @param source The session to merge in, with its scans under the IDs and paths they are merged under.
+     *
+     * @throws ClientException When a file would be replaced.
+     */
+    protected void checkForOverwrite(final A source) throws ClientException {
+        if (overwriteFiles) {
+            return;
+        }
+
+        ClientException t = null;
+        if (dest != null) {
+            if ((new SessionOverwriteCheck(source, dest, src.getPrearchivepath(), dest.getPrearchivepath(), user, c)).call()) {
+                failed(CAT_ENTRY_MATCH);
+                t = new ClientException(Status.CLIENT_ERROR_CONFLICT, CAT_ENTRY_MATCH, new IOException());
             }
         }
 
-        if (destDIR.exists() && !overwriteFiles) {
+        if (destDIR.exists()) {
             if (FileUtils.FindFirstMatch(srcDIR, destDIR, new FileFilter() {
                 public boolean accept(File pathname) {
                     return !(pathname.getName().endsWith(".xml") || pathname.getName().endsWith(".log"));

@@ -78,25 +78,24 @@ XNAT.app.TriageResourceReviewer={
 			return;
 		}
 
-		var html='<table style="width:100%;border-collapse:collapse;font:12px Arial,Helvetica,sans-serif;">';
-		html+='<tr style="background-color:#ccc;font-weight:bold;">';
-		html+='<th style="padding:6px;text-align:left;">File Name</th>';
-		html+='<th style="padding:6px;text-align:right;">Size</th>';
-		html+='<th style="padding:6px;text-align:center;">Download</th>';
+		var html='<table class="quarantine-files">';
+		html+='<tr>';
+		html+='<th>File Name</th>';
+		html+='<th class="size">Size</th>';
+		html+='<th class="download">Download</th>';
 		html+='</tr>';
 
 		for(var i=0;i<files.length;i++){
 			var file=files[i];
-			var bgColor=(i%2===0)?'#fff':'#f5f5f5';
 			var fileName=file.Name||'';
 			var fileSize=XNAT.app.TriageResourceReviewer.formatFileSize(file.Size);
 			var fileURI=file.URI||'';
 			var downloadURL=serverRoot+XNAT.app.TriageResourceReviewer.encodeFilePath(fileURI);
 
-			html+='<tr style="background-color:'+bgColor+';">';
-			html+='<td style="padding:6px;">'+this.escapeHtml(fileName)+'</td>';
-			html+='<td style="padding:6px;text-align:right;">&nbsp;'+fileSize+'</td>';
-			html+='<td style="padding:6px;text-align:center;">&nbsp;<a href="'+this.escapeHtml(downloadURL)+'" style="text-decoration:none;" target="_blank" rel="noopener noreferrer">Download</a></td>';
+			html+='<tr>';
+			html+='<td>'+this.escapeHtml(fileName)+'</td>';
+			html+='<td class="size">&nbsp;'+fileSize+'</td>';
+			html+='<td class="download">&nbsp;<a href="'+this.escapeHtml(downloadURL)+'" target="_blank" rel="noopener noreferrer">Download</a></td>';
 			html+='</tr>';
 		}
 

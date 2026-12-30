@@ -137,7 +137,7 @@ public class Dcm4cheConvert {
      * <p><strong>This method mutates its argument.</strong> On return, {@code dataset} no longer contains any
      * group 0002 element, and {@link SplitAttributes#onlyDataset} is that same instance rather than a copy.
      * Callers that need the FMI in the dataset afterwards must restore it themselves, typically with
-     * {@code dataset.addAll(split.fmi)} once the write has finished. The dataset is not copied on purpose:
+     * {@link #addFileMetaInformation(Attributes, Attributes)} once the write has finished. The dataset is not copied on purpose:
      * this runs once per received instance on the DICOM ingest path and pixel data would otherwise be duplicated.
      *
      * <p>If {@code dataset} carries no group 0002 elements, an Explicit VR Little Endian FMI is created for it.
@@ -192,8 +192,37 @@ public class Dcm4cheConvert {
         final Attributes merged = fmi == null || !fmi.contains(Tag.TransferSyntaxUID)
                                   ? dataset.createFileMetaInformation(transferSyntax)
                                   : fmi;
-        dataset.addAll(merged);
+        addFileMetaInformation(dataset, merged);
         return merged;
+    }
+
+    /**
+     * Adds the file meta information to the dataset, whatever the dataset's Specific Character Set.
+     *
+     * <p>dcm4che refuses {@code dataset.addAll(fmi)} when the dataset's character set is one it does not treat as
+     * containing ASCII (GB18030 and its alias GBK, or a single-valued multi-byte ISO 2022 set) and the meta group
+     * holds a value of a VR the character set applies to, as Implementation Version Name (SH) is in nearly every file.
+     * The meta group's text is in the default repertoire: Implementation Version Name by PS3.10 Table 7.1-1, and AE
+     * titles are outside Specific Character Set (PS3.5 6.1.2.3). So for such a dataset a copy of the meta group is
+     * labelled with the dataset's character set, which decodes the copy's values under the default repertoire first
+     * and so changes none, and the copy is merged without the (0008,0005) the label added. For every other dataset
+     * this is a plain {@code addAll}. The meta group passed in is left unchanged.
+     *
+     * @param dataset the dataset to add the meta group to.
+     * @param fmi     the file meta information; nothing is added when it is null or empty.
+     */
+    public static void addFileMetaInformation(final Attributes dataset, final Attributes fmi) {
+        if (fmi == null || fmi.isEmpty()) {
+            return;
+        }
+        final String[] characterSet = dataset.getStrings(Tag.SpecificCharacterSet);
+        if (characterSet == null || dataset.getSpecificCharacterSet().containsASCII() || fmi.contains(Tag.SpecificCharacterSet)) {
+            dataset.addAll(fmi);
+            return;
+        }
+        final Attributes labelled = new Attributes(fmi);
+        labelled.setSpecificCharacterSet(characterSet);
+        dataset.addNotSelected(labelled, Tag.SpecificCharacterSet);
     }
 
 }
